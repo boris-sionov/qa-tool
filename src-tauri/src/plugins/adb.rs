@@ -185,15 +185,28 @@ pub(crate) async fn adb_force_stop<R: Runtime>(app: AppHandle<R>, serial: String
     Ok(())
 }
 
-/// Presses one remote key: `input keyevent KEYCODE_DPAD_UP`, `KEYCODE_HOME`, …
+/// Presses remote keys in order: `KEYCODE_DPAD_UP`, `KEYCODE_HOME`, …
+///
+/// Several keys go in one `input keyevent A B C`: where `input` starts a new process per call
+/// (about a second each), a burst of presses would otherwise trail far behind the clicks.
 #[tauri::command]
-pub(crate) async fn adb_key_event<R: Runtime>(app: AppHandle<R>, serial: String, keycode: String) -> Result<(), Error> {
+pub(crate) async fn adb_key_event<R: Runtime>(app: AppHandle<R>, serial: String, keycodes: Vec<String>) -> Result<(), Error> {
     // `adb shell` hands its arguments to the TV's shell as one string, so only a bare
     // keycode name or number is let through.
-    if keycode.is_empty() || !keycode.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(Error::new(format!("Invalid keycode: {keycode}")));
+    if let Some(bad) = keycodes.iter().find(|k| k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+        return Err(Error::new(format!("Invalid keycode: {bad}")));
     }
-    run_input(&app, &serial, &format!("keyevent {keycode}")).await
+    // Google TV ignores an injected KEYCODE_SETTINGS (seen on a MiTV-AFKR0), so that key opens
+    // the Settings app instead, between the keys around it.
+    for (i, run) in keycodes.split(|k| k == "KEYCODE_SETTINGS").enumerate() {
+        if i > 0 {
+            run_adb(&app, &["-s", &serial, "shell", "am", "start", "-a", "android.settings.SETTINGS"]).await?;
+        }
+        if !run.is_empty() {
+            run_input(&app, &serial, &format!("keyevent {}", run.join(" "))).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Types into the focused field, as the TV's on-screen keyboard would.

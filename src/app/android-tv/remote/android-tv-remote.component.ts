@@ -32,21 +32,26 @@ export class AndroidTvRemoteComponent {
     error: string | null = null;
     text = '';
 
-    // Every press is its own adb round trip. Presses queue rather than being dropped, so a
-    // run of Downs lands as the same run on the TV, in order.
-    private queue: Promise<void> = Promise.resolve();
+    // Presses made while one is still on its way wait here, and then all go to the TV in one
+    // `input keyevent` call — on a TV where every call takes about a second, sending them one
+    // by one leaves a run of Downs trailing seconds behind the clicks. Order is kept; text
+    // sits between the keys it was typed between.
+    private pending: Array<{key: string} | {text: string}> = [];
+    private busy = false;
 
     constructor(public modal: NgbActiveModal, private adb: AdbService) {}
 
     press(keycode: string): void {
-        this.run(keycode, () => this.adb.keyEvent(this.serial, keycode));
+        this.pending.push({key: keycode});
+        this.pump();
     }
 
     sendText(): void {
         const text = this.text;
         if (!text) return;
         this.text = '';
-        this.run('text', () => this.adb.inputText(this.serial, text));
+        this.pending.push({text});
+        this.pump();
     }
 
     @HostListener('document:keydown', ['$event'])
@@ -58,17 +63,30 @@ export class AndroidTvRemoteComponent {
         this.press(keycode);
     }
 
-    private run(key: string, action: () => Promise<void>): void {
-        this.queue = this.queue.then(async () => {
-            this.pressing = key;
+    private async pump(): Promise<void> {
+        if (this.busy) return;
+        this.busy = true;
+        while (this.pending.length) {
+            const next = this.pending[0];
+            let action: Promise<void>;
+            if ('text' in next) {
+                this.pending.shift();
+                this.pressing = 'text';
+                action = this.adb.inputText(this.serial, next.text);
+            } else {
+                const end = this.pending.findIndex(p => 'text' in p);
+                const keys = this.pending.splice(0, end < 0 ? this.pending.length : end) as Array<{key: string}>;
+                this.pressing = keys[keys.length - 1].key;
+                action = this.adb.keyEvent(this.serial, keys.map(k => k.key));
+            }
             this.error = null;
             try {
-                await action();
+                await action;
             } catch (e) {
                 this.error = extractMessage(e);
-            } finally {
-                this.pressing = null;
             }
-        });
+        }
+        this.pressing = null;
+        this.busy = false;
     }
 }

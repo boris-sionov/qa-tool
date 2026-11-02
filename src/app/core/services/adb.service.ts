@@ -251,9 +251,9 @@ export class AdbService implements DeviceProvider {
         return invoke<void>('plugin:adb-manager|adb_force_stop', {serial, packageId});
     }
 
-    /** One remote key press — an Android `KEYCODE_*` name, e.g. `KEYCODE_DPAD_UP`. */
-    async keyEvent(serial: string, keycode: string): Promise<void> {
-        return invoke<void>('plugin:adb-manager|adb_key_event', {serial, keycode});
+    /** Remote key presses, in order — Android `KEYCODE_*` names, e.g. `KEYCODE_DPAD_UP`. */
+    async keyEvent(serial: string, keycodes: string[]): Promise<void> {
+        return invoke<void>('plugin:adb-manager|adb_key_event', {serial, keycodes});
     }
 
     /** Types into whatever field has focus on the TV. */

@@ -382,6 +382,34 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   placeholder. Nothing is written to the device — an installed APK's launcher banner is baked into
   the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
 
+- **Remote** (Apps toolbar → `AndroidTvRemoteComponent`, `android-tv/remote/`): buttons are
+  `adb shell cmd input keyevent KEYCODE_*` (`adb_key_event`), and the text field is
+  `cmd input text` (`adb_input_text`, spaces sent as `%s`, the argument single-quoted for the
+  TV's shell; ASCII only — `input text` cannot type Hebrew). `cmd input` answers in ~70 ms where
+  the firmware has it; plain `input` starts a new process and takes ~1 s, so it is the fallback
+  when `cmd input` errors or prints anything. Our Xiaomi MiTV-AFKR0 (Android 11, Google TV) has
+  no `cmd input`: it prints `No shell command implementation.` to *stderr* and exits 0, so the
+  command runs with `2>&1` — read from stdout alone, that looked like a successful press and no
+  button reached the TV.
+
+  At ~1 s a press, presses made while one is in flight are sent together as one
+  `input keyevent A B C` (four keys: 1.2 s instead of 3.6 s). Arrows, Enter, Backspace, Home
+  and Space drive it from the keyboard. The layout reuses the Tizen remote's stylesheet.
+
+  Every key was checked on that TV (2026-11-02). Google TV **ignores an injected
+  `KEYCODE_SETTINGS`**, so the Settings button runs `am start -a android.settings.SETTINGS`;
+  there is no Menu button, because nothing on Google TV answers `KEYCODE_MENU`. In FreeTV,
+  Play/Pause opens the pause screen and Channel ± the programme grid like Up/Down, while number
+  keys, Rewind and Fast-forward do nothing on a live channel — FreeTV's choice; the same keys
+  type into a text field. FreeTV sets `FLAG_SECURE`, so `screencap` of it is blank;
+  `uiautomator dump` still shows which overlay is up.
+- **`getAppIcon`** is still in TypeScript (APK icon extraction) — planned migration to Rust + zip crate
+- **Icons in the app list** are bundled assets, resolved in `AndroidTvAppsComponent.setPackages()`:
+  the badged environment icon for a FreeTV build (see [Environment Icons](#environment-icons)),
+  otherwise `assets/app-icons/<packageId>.png` for the ids in `EXTRACTED_ICONS`, otherwise the ATV
+  placeholder. Nothing is written to the device — an installed APK's launcher banner is baked into
+  the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
+
 - **Remote** (Apps toolbar → `AndroidTvRemoteComponent`, `android-tv/remote/`): every button is
   one `adb shell cmd input keyevent KEYCODE_*` (`adb_key_event`), and the text field is
   `cmd input text` (`adb_input_text`, spaces sent as `%s`, the argument single-quoted for the
