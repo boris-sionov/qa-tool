@@ -9,6 +9,7 @@ import {extractMessage} from '../../core/utils/error.utils';
 import {environmentIcon} from '../../shared/app-environment-icons';
 import {brandIcon} from '../../shared/app-brand-icons';
 import {ApkLibraryComponent, LibraryPick} from '../library/apk-library.component';
+import {AndroidTvRemoteComponent} from '../remote/android-tv-remote.component';
 
 /** pm's answers when an APK cannot replace the installed app without an uninstall first. */
 const REPLACE_REFUSED = /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/;
@@ -210,6 +211,14 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         } finally {
             progress.close(true);
         }
+    }
+
+    openRemote(): void {
+        if (!this.selected || !this.serial) return;
+        const ref = this.modalService.open(AndroidTvRemoteComponent, {centered: true});
+        const inst = ref.componentInstance as AndroidTvRemoteComponent;
+        inst.device = this.selected;
+        inst.serial = this.serial;
     }
 
     launchApp(pkg: AdbPackageInfo): void {

@@ -12,6 +12,7 @@ import {AndroidTvDevicesComponent} from './devices/android-tv-devices.component'
 import {AndroidTvWizardComponent} from './wizard/android-tv-wizard.component';
 import {ApkLibraryComponent} from './library/apk-library.component';
 import {AdbApprovalComponent} from './approval/adb-approval.component';
+import {AndroidTvRemoteComponent} from './remote/android-tv-remote.component';
 
 const routes: Routes = [
     {
@@ -35,6 +36,7 @@ const routes: Routes = [
         AndroidTvWizardComponent,
         ApkLibraryComponent,
         AdbApprovalComponent,
+        AndroidTvRemoteComponent,
     ],
     imports: [
         CommonModule,

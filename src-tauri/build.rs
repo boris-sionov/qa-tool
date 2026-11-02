@@ -69,6 +69,8 @@ fn main() {
                     "adb_get_prop",
                     "adb_launch",
                     "adb_force_stop",
+                    "adb_key_event",
+                    "adb_input_text",
                     "adb_uninstall",
                     "adb_install",
                     "adb_list_usb_devices",
