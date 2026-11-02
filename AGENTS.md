@@ -489,8 +489,11 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
 - **Remote** (Apps toolbar → `AndroidTvRemoteComponent`, `android-tv/remote/`): every button is
   one `adb shell cmd input keyevent KEYCODE_*` (`adb_key_event`), and the text field is
   `cmd input text` (`adb_input_text`, spaces sent as `%s`, the argument single-quoted for the
-  TV's shell). `cmd input` answers in ~70 ms; plain `input` starts a new process and takes ~1 s
-  (Android 11 TV), so it is only the fallback when `cmd input` errors or prints anything.
+  TV's shell). `cmd input` answers in ~70 ms where the firmware has it; plain `input` starts a
+  new process and takes ~1 s, so it is the fallback when `cmd input` errors or prints anything.
+  Our Xiaomi MiTV-AFKR0 (Android 11) has no `cmd input`: it prints `No shell command
+  implementation.` to *stderr* and exits 0, so the command runs with `2>&1` — read from stdout
+  alone, that looked like a successful press and no button reached the TV.
   Presses queue instead of being dropped; arrows, Enter, Backspace, Home and Space drive it from
   the keyboard. The layout reuses the Tizen remote's stylesheet.
 #### APK Library (Install from library)
