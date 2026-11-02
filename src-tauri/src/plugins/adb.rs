@@ -185,6 +185,44 @@ pub(crate) async fn adb_force_stop<R: Runtime>(app: AppHandle<R>, serial: String
     Ok(())
 }
 
+/// Presses one remote key: `input keyevent KEYCODE_DPAD_UP`, `KEYCODE_HOME`, …
+#[tauri::command]
+pub(crate) async fn adb_key_event<R: Runtime>(app: AppHandle<R>, serial: String, keycode: String) -> Result<(), Error> {
+    // `adb shell` hands its arguments to the TV's shell as one string, so only a bare
+    // keycode name or number is let through.
+    if keycode.is_empty() || !keycode.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(Error::new(format!("Invalid keycode: {keycode}")));
+    }
+    run_input(&app, &serial, &format!("keyevent {keycode}")).await
+}
+
+/// Types into the focused field, as the TV's on-screen keyboard would.
+#[tauri::command]
+pub(crate) async fn adb_input_text<R: Runtime>(app: AppHandle<R>, serial: String, text: String) -> Result<(), Error> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    run_input(&app, &serial, &input_text_args(&text)).await
+}
+
+/// `input text` reads `%s` as a space and splits on real ones; the whole argument is
+/// single-quoted for the TV's shell, so `&`, `;`, `$` and quotes arrive as typed.
+fn input_text_args(text: &str) -> String {
+    let arg = text.replace(' ', "%s").replace('\'', r"'\''");
+    format!("text '{arg}'")
+}
+
+/// `cmd input …` talks to the running input service and answers in well under 100 ms;
+/// `input …` starts a fresh app_process each time and takes about a second (measured on an
+/// Android 11 TV). Firmware without the `cmd` form errors or prints its usage instead of
+/// staying silent, and gets the slow one.
+async fn run_input<R: Runtime>(app: &AppHandle<R>, serial: &str, args: &str) -> Result<(), Error> {
+    match run_adb(app, &["-s", serial, "shell", &format!("cmd input {args}")]).await {
+        Ok(out) if out.trim().is_empty() => Ok(()),
+        _ => run_adb(app, &["-s", serial, "shell", &format!("input {args}")]).await.map(|_| ()),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn adb_uninstall<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<(), Error> {
     run_adb(&app, &["-s", &serial, "uninstall", &package_id]).await?;
@@ -209,3 +247,14 @@ pub(crate) async fn adb_install<R: Runtime>(
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::input_text_args;
+
+    #[test]
+    fn input_text_survives_the_shell() {
+        assert_eq!(input_text_args("free tv"), "text 'free%stv'");
+        assert_eq!(input_text_args("it's $HOME & co"), r"text 'it'\''s%s$HOME%s&%sco'");
+    }
+}

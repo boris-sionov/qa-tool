@@ -8,6 +8,8 @@ permissions = [
   "allow-adb-get-prop",
   "allow-adb-launch",
   "allow-adb-force-stop",
+  "allow-adb-key-event",
+  "allow-adb-input-text",
   "allow-adb-uninstall",
   "allow-adb-install",
   "allow-apk-library-list",

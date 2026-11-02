@@ -1530,6 +1530,8 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb::adb_get_prop,
             super::adb::adb_launch,
             super::adb::adb_force_stop,
+            super::adb::adb_key_event,
+            super::adb::adb_input_text,
             super::adb::adb_uninstall,
             super::adb::adb_install,
             super::apk_library::apk_library_list,

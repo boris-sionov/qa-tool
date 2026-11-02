@@ -382,6 +382,13 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   placeholder. Nothing is written to the device — an installed APK's launcher banner is baked into
   the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
 
+- **Remote** (Apps toolbar → `AndroidTvRemoteComponent`, `android-tv/remote/`): every button is
+  one `adb shell cmd input keyevent KEYCODE_*` (`adb_key_event`), and the text field is
+  `cmd input text` (`adb_input_text`, spaces sent as `%s`, the argument single-quoted for the
+  TV's shell). `cmd input` answers in ~70 ms; plain `input` starts a new process and takes ~1 s
+  (Android 11 TV), so it is only the fallback when `cmd input` errors or prints anything.
+  Presses queue instead of being dropped; arrows, Enter, Backspace, Home and Space drive it from
+  the keyboard. The layout reuses the Tizen remote's stylesheet.
 #### APK Library (Install from library)
 
 A shared set of APKs — store builds per version, older releases to go back to — that the apps

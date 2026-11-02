@@ -1,0 +1,133 @@
+<div class="remote-dialog">
+  <div class="remote-header">
+    <div class="remote-title">
+      <i class="bi bi-controller me-2"></i>Remote Control
+    </div>
+    <div class="remote-device">{{ device.name }}</div>
+    <button class="remote-close" (click)="modal.dismiss()" aria-label="Close">
+      <i class="bi bi-x-lg"></i>
+    </button>
+  </div>
+
+  <div class="remote-body">
+    <div class="dpad">
+      <div class="aux-row">
+        <button class="aux-btn" (click)="press('KEYCODE_POWER')" [class.pressing]="pressing === 'KEYCODE_POWER'"
+                title="Power">
+          <i class="bi bi-power"></i>
+        </button>
+        <button class="aux-btn" (click)="press('KEYCODE_SETTINGS')" [class.pressing]="pressing === 'KEYCODE_SETTINGS'"
+                title="Settings">
+          <i class="bi bi-gear"></i>
+        </button>
+        <button class="aux-btn" (click)="press('KEYCODE_MENU')" [class.pressing]="pressing === 'KEYCODE_MENU'"
+                title="Menu">
+          <i class="bi bi-list"></i>
+        </button>
+      </div>
+
+      <div class="dpad-grid">
+        <button class="dpad-btn dpad-up" (click)="press('KEYCODE_DPAD_UP')"
+                [class.pressing]="pressing === 'KEYCODE_DPAD_UP'" title="Up (↑)">
+          <i class="bi bi-chevron-up"></i>
+        </button>
+        <button class="dpad-btn dpad-left" (click)="press('KEYCODE_DPAD_LEFT')"
+                [class.pressing]="pressing === 'KEYCODE_DPAD_LEFT'" title="Left (←)">
+          <i class="bi bi-chevron-left"></i>
+        </button>
+        <button class="dpad-btn dpad-ok" (click)="press('KEYCODE_DPAD_CENTER')"
+                [class.pressing]="pressing === 'KEYCODE_DPAD_CENTER'" title="OK (Enter)">
+          OK
+        </button>
+        <button class="dpad-btn dpad-right" (click)="press('KEYCODE_DPAD_RIGHT')"
+                [class.pressing]="pressing === 'KEYCODE_DPAD_RIGHT'" title="Right (→)">
+          <i class="bi bi-chevron-right"></i>
+        </button>
+        <button class="dpad-btn dpad-down" (click)="press('KEYCODE_DPAD_DOWN')"
+                [class.pressing]="pressing === 'KEYCODE_DPAD_DOWN'" title="Down (↓)">
+          <i class="bi bi-chevron-down"></i>
+        </button>
+      </div>
+
+      <div class="aux-row">
+        <button class="aux-btn" (click)="press('KEYCODE_BACK')" [class.pressing]="pressing === 'KEYCODE_BACK'"
+                title="Back (Backspace)">
+          <i class="bi bi-arrow-return-left me-1"></i>Back
+        </button>
+        <button class="aux-btn" (click)="press('KEYCODE_HOME')" [class.pressing]="pressing === 'KEYCODE_HOME'"
+                title="Home">
+          <i class="bi bi-house me-1"></i>Home
+        </button>
+      </div>
+
+      <div class="aux-row">
+        <button class="aux-btn" (click)="press('KEYCODE_MEDIA_REWIND')"
+                [class.pressing]="pressing === 'KEYCODE_MEDIA_REWIND'" title="Rewind">
+          <i class="bi bi-rewind-fill"></i>
+        </button>
+        <button class="aux-btn" (click)="press('KEYCODE_MEDIA_PLAY_PAUSE')"
+                [class.pressing]="pressing === 'KEYCODE_MEDIA_PLAY_PAUSE'" title="Play / Pause (Space)">
+          <i class="bi bi-play-fill"></i><i class="bi bi-pause-fill"></i>
+        </button>
+        <button class="aux-btn" (click)="press('KEYCODE_MEDIA_FAST_FORWARD')"
+                [class.pressing]="pressing === 'KEYCODE_MEDIA_FAST_FORWARD'" title="Fast forward">
+          <i class="bi bi-fast-forward-fill"></i>
+        </button>
+      </div>
+
+      <div class="rocker-row">
+        <div class="rocker">
+          <button class="aux-btn" (click)="press('KEYCODE_VOLUME_UP')"
+                  [class.pressing]="pressing === 'KEYCODE_VOLUME_UP'" title="Volume up">
+            <i class="bi bi-plus-lg"></i>
+          </button>
+          <span class="rocker-label">VOL</span>
+          <button class="aux-btn" (click)="press('KEYCODE_VOLUME_DOWN')"
+                  [class.pressing]="pressing === 'KEYCODE_VOLUME_DOWN'" title="Volume down">
+            <i class="bi bi-dash-lg"></i>
+          </button>
+        </div>
+        <button class="aux-btn" (click)="press('KEYCODE_VOLUME_MUTE')"
+                [class.pressing]="pressing === 'KEYCODE_VOLUME_MUTE'" title="Mute">
+          <i class="bi bi-volume-mute-fill"></i>
+        </button>
+        <div class="rocker">
+          <button class="aux-btn" (click)="press('KEYCODE_CHANNEL_UP')"
+                  [class.pressing]="pressing === 'KEYCODE_CHANNEL_UP'" title="Channel up">
+            <i class="bi bi-chevron-up"></i>
+          </button>
+          <span class="rocker-label">CH</span>
+          <button class="aux-btn" (click)="press('KEYCODE_CHANNEL_DOWN')"
+                  [class.pressing]="pressing === 'KEYCODE_CHANNEL_DOWN'" title="Channel down">
+            <i class="bi bi-chevron-down"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="numpad">
+        @for (n of [1,2,3,4,5,6,7,8,9,0]; track n) {
+          <button class="numpad-btn" (click)="press('KEYCODE_' + n)"
+                  [class.pressing]="pressing === 'KEYCODE_' + n">
+            {{ n }}
+          </button>
+        }
+      </div>
+    </div>
+
+    <form class="text-row" (ngSubmit)="sendText()">
+      <input class="text-input" name="text" [(ngModel)]="text" placeholder="Type into the focused field"
+             autocomplete="off" spellcheck="false">
+      <button class="aux-btn" type="submit" [disabled]="!text" title="Send text">
+        <i class="bi bi-send"></i>
+      </button>
+    </form>
+
+    @if (error) {
+      <div class="remote-error">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ error }}
+      </div>
+    }
+  </div>
+
+  <div class="remote-hint">Arrows, Enter, Backspace, Home and Space work from the keyboard.</div>
+</div>
