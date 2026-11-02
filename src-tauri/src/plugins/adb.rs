@@ -213,11 +213,12 @@ fn input_text_args(text: &str) -> String {
 }
 
 /// `cmd input …` talks to the running input service and answers in well under 100 ms;
-/// `input …` starts a fresh app_process each time and takes about a second (measured on an
-/// Android 11 TV). Firmware without the `cmd` form errors or prints its usage instead of
-/// staying silent, and gets the slow one.
+/// `input …` starts a fresh app_process each time and takes about a second. Firmware without
+/// the `cmd` form gets the slow one. It says so on **stderr** and still exits 0 — a Xiaomi
+/// MiTV-AFKR0 (Android 11) answers `No shell command implementation.` — hence the `2>&1`:
+/// without it the failure reads as an empty, successful press and no key reaches the TV.
 async fn run_input<R: Runtime>(app: &AppHandle<R>, serial: &str, args: &str) -> Result<(), Error> {
-    match run_adb(app, &["-s", serial, "shell", &format!("cmd input {args}")]).await {
+    match run_adb(app, &["-s", serial, "shell", &format!("cmd input {args} 2>&1")]).await {
         Ok(out) if out.trim().is_empty() => Ok(()),
         _ => run_adb(app, &["-s", serial, "shell", &format!("input {args}")]).await.map(|_| ()),
     }
