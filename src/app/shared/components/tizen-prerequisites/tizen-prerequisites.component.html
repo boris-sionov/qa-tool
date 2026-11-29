@@ -75,6 +75,42 @@
         @for (guide of guides; track guide.key) {
           <div class="fix-card">
             <div class="fix-title">{{ guide.title }}</div>
+            @if (guide.key === 'sdk') {
+              <div class="auto-install">
+                <div class="auto-title"><i class="bi bi-lightning-charge-fill"></i> Install it for me</div>
+                <div class="auto-text">
+                  Downloads Samsung's installer to this computer and installs the Tizen CLI, sdb and Java into
+                  <code>{{ installDir }}</code>. No window opens; it takes a few minutes.
+                </div>
+                <label class="licence">
+                  <input type="checkbox" [checked]="licenceAccepted" [disabled]="installing"
+                         (change)="licenceAccepted = $any($event.target).checked">
+                  <span>
+                    I accept Samsung's Tizen SDK licence
+                    (<a [href]="licenceLink.url" appExternalLink>read it</a>). The installer runs with
+                    <code>--accept-license</code>, which accepts it for me.
+                  </span>
+                </label>
+                @if (installProgress; as p) {
+                  <div class="install-progress">
+                    <div class="install-bar"><div class="install-bar-fill" [style.width.%]="p.percent"></div></div>
+                    <div class="install-message">{{ p.message }}</div>
+                  </div>
+                }
+                @if (installError) {
+                  <div class="install-error">{{ installError }}</div>
+                }
+                <button class="btn-primary-modern" type="button"
+                        [disabled]="!licenceAccepted || installing" (click)="installStudio()">
+                  @if (installing) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner> Installing…
+                  } @else {
+                    <i class="bi bi-download"></i> Install Tizen Studio CLI
+                  }
+                </button>
+              </div>
+              <div class="manual-heading">Or do it by hand</div>
+            }
             @if (guide.download) {
               <div class="fix-download"><span>Download</span> {{ guide.download }}</div>
             }
@@ -106,9 +142,9 @@
       </button>
     }
     <span class="spacer"></span>
-    <button class="btn-ghost" type="button" [disabled]="running" (click)="run()">
+    <button class="btn-ghost" type="button" [disabled]="running || installing" (click)="run()">
       <i class="bi bi-arrow-clockwise"></i> Check again
     </button>
-    <button class="btn-ghost" type="button" (click)="modal.close(false)">Close</button>
+    <button class="btn-ghost" type="button" [disabled]="installing" (click)="modal.close(false)">Close</button>
   </div>
 </div>

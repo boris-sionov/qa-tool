@@ -1,11 +1,13 @@
-import {Component, OnInit} from '@angular/core';
+import {Component, NgZone, OnInit} from '@angular/core';
 import {CommonModule} from '@angular/common';
 import {NgbActiveModal, NgbModal} from '@ng-bootstrap/ng-bootstrap';
-import {SdbService, TizenPrereqCheck, TizenPrerequisites} from '../../../core/services/sdb.service';
+import {
+    SdbService, StudioInstallProgress, TizenPrereqCheck, TizenPrerequisites,
+} from '../../../core/services/sdb.service';
 import {TizenStateService} from '../../../tizen/tizen-state.service';
 import {extractMessage} from '../../../core/utils/error.utils';
 import {ExternalLinkDirective} from '../../directives';
-import {FixGuide, fixGuidesFor, osLabel} from './tizen-fix-guides';
+import {FixGuide, fixGuidesFor, osLabel, studioInstallDir, TIZEN_LICENCE_LINK} from './tizen-fix-guides';
 import {changedChecks, loadSavedCheck, saveCheck} from './saved-check';
 import {SpinnerComponent} from '../spinner/spinner.component';
 
@@ -36,10 +38,20 @@ export class TizenPrerequisitesComponent implements OnInit {
     /** Rows that differ from the check before, with the row as it was (`null`: a new row). */
     changes = new Map<string, TizenPrereqCheck | null>();
 
+    /** The one-click Tizen Studio install: needs the user's acceptance of Samsung's licence first. */
+    readonly licenceLink = TIZEN_LICENCE_LINK;
+    licenceAccepted = false;
+    installing = false;
+    installProgress: StudioInstallProgress | null = null;
+    installError: string | null = null;
+    /** Where the one-click install will put Tizen Studio, for this computer's OS. */
+    installDir = '';
+
     constructor(
         public modal: NgbActiveModal,
         private sdb: SdbService,
         private state: TizenStateService,
+        private zone: NgZone,
     ) {}
 
     static open(modalService: NgbModal): Promise<void> {
@@ -76,7 +88,29 @@ export class TizenPrerequisitesComponent implements OnInit {
         this.studioPath = result.studioPath;
         this.guides = fixGuidesFor(result);
         this.os = osLabel(result.os, result.arch);
+        this.installDir = studioInstallDir(result.os);
         this.checkedAt = at;
+    }
+
+    /**
+     * Installs Tizen Studio's CLI for the user, then checks again. Only reachable once they ticked
+     * the licence box — the installer runs with `--accept-license`, which accepts it on their behalf.
+     */
+    async installStudio(): Promise<void> {
+        if (!this.licenceAccepted || this.installing) return;
+        this.installing = true;
+        this.installError = null;
+        this.installProgress = {step: 'downloading', message: 'Starting…', percent: 0};
+        try {
+            await this.sdb.installTizenStudio(p => this.zone.run(() => (this.installProgress = p)));
+            this.installProgress = null;
+            await this.run();
+        } catch (e) {
+            this.installError = extractMessage(e, 'The Tizen Studio install failed');
+            this.installProgress = null;
+        } finally {
+            this.installing = false;
+        }
     }
 
     /** Opens Tizen Studio's Device Manager or Certificate Manager from the Studio the check found. */

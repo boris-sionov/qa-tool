@@ -536,6 +536,21 @@ TCP themselves — so the checks are what that flow calls:
 Certificate profiles and the TVs they cover are not on the list (dropped in `34ecf28`): they are set up
 after the install, and `tizen_install_signed` checks them per TV anyway.
 
+**One-click install.** On the Tizen Studio guide the dialog offers **Install Tizen Studio CLI**
+(`TizenPrerequisitesComponent.installStudio` → `SdbService.installTizenStudio` → Rust
+`tizen_install_studio` in `plugins/tizen_install.rs`, on `adb-manager`). It downloads Samsung's CLI
+installer (same URL as the guide) into the app cache, runs it with `--accept-license` into the default
+folder (`C:\tizen-studio`, `~/tizen-studio` — one of `studio_candidates()`, so the re-check finds it),
+and streams `StudioInstallProgress` over a `Channel`: download 0–50 %, install 50–95 % (the size of
+the target folder against ~420 MB, since the installer prints almost nothing), check 96–100 %.
+The button stays disabled until the user ticks **I accept Samsung's Tizen SDK licence** — the flag
+accepts it on their behalf, so that has to be their explicit act. Nothing of Samsung's is hosted by
+us: the file goes from `download.tizen.org` to the user's machine, as in the written steps.
+One install at a time (`RUNNING`); a 30-minute cap; a short download is refused; on Apple Silicon a
+failed install says to install Rosetta. The installer is launched without a console window on Windows
+(`CREATE_NO_WINDOW`). **Not yet run through the app** — written on 2026-11-29 on a machine with no Rust
+or Node, so it has not been compiled; the same installer command was run by hand and worked.
+
 Below the list the dialog shows how to fix each miss **for the OS the check ran on** (the command
 returns `std::env::consts::OS` / `ARCH`): what to download, numbered install steps and links that
 open in the system browser (`appExternalLink`). The text lives in `tizen-fix-guides.ts`.
@@ -571,8 +586,13 @@ package-by-package install itself was not run, and nothing was installed on a TV
 Manager and `cert-add-on` only create certificates (the latter is the Samsung Certificate Extension,
 from an extension repository that is active by default); the command first updates every installed
 package, then pulls `BASELINE-COMMON` — over 10 minutes and ≈ 2 GB in all. Run on macOS on 2026-10-29 into an empty `HOME` (with `JAVA_TOOL_OPTIONS=-Duser.home=…`, since
-Java ignores `$HOME`); Windows and Linux use the same flags (`package-manager-cli.exe` on Windows)
-but were not run. Signing and installing a WGT from that install was not tried — the TV Extensions
+Java ignores `$HOME`); Windows and Linux use the same flags (`package-manager-cli.exe` on Windows).
+**The CLI install was run on Windows 11 x64 on 2026-11-29**, from PowerShell: `& "$env:USERPROFILE\Downloads\web-cli_Tizen_Studio_6.1_windows-64.exe" --accept-license C:\tizen-studio`
+took about 3 minutes (422 MB) and printed only `Setting up the jdk in temp folder`; afterwards `tizen version` →
+`Tizen CLI 2.5.25`, `tools\sdb.exe version` → `4.2.25`, and `jdk\bin\java.exe -version` → OpenJDK 1.8.0_242
+(`sdk.info` has no `JDK_PATH`, so the check falls back to `<studio>\jdk`). `%USERPROFILE%` is Command Prompt
+syntax — PowerShell fails on it, so the guide uses `$env:USERPROFILE`. The optional Certificate Manager step
+and Linux were not run. Signing and installing a WGT from that install was not tried — the TV Extensions
 are not in it.
 
 **Creating a Samsung certificate has no CLI.** The Samsung extension is only an Eclipse plugin

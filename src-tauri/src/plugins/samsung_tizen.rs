@@ -1553,6 +1553,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             tizen_open_certificate_manager,
             tizen_open_device_manager,
             super::tizen_prereq::tizen_check_prerequisites,
+            super::tizen_install::tizen_install_studio,
             super::adb::adb_list_devices,
             super::adb::adb_connect,
             super::adb::adb_disconnect,

@@ -47,6 +47,17 @@ function studioDir(os: HostOs): string {
     return os === 'windows' ? 'C:\\tizen-studio' : '~/tizen-studio';
 }
 
+/**
+ * Where the one-click install puts Tizen Studio — the same default folder the written steps use
+ * (`tizen_install_studio` in Rust installs there).
+ */
+export function studioInstallDir(os: string): string {
+    return studioDir(os === 'windows' || os === 'linux' ? os : 'macos');
+}
+
+/** Where Samsung explains the Tizen SDK licence that the one-click install accepts for the user. */
+export const TIZEN_LICENCE_LINK: FixLink = LINKS.tvSdk;
+
 export function osLabel(os: string, arch: string): string {
     switch (os) {
         case 'macos':
@@ -84,8 +95,10 @@ function studioInstallers(os: HostOs): {cli: FixLink; ide: FixLink; cliFile: str
  * needs — Samsung's package list has it as `COMMON-CLI` → `new-common-cli` → `embedded-java`, `sdb`,
  * `certificate-generator`, `sdk-utils` — so that is the whole required part. Certificate Manager and
  * the Samsung Certificate Extension (`cert-add-on`) only create a new certificate, and cost about
- * 2 GB and 10 minutes, so they are a last, optional step. Run on macOS on 2026-10-29 into an empty
- * home; not run on Windows or Linux.
+ * 2 GB and 10 minutes, so they are a last, optional step. The CLI install was run on macOS on
+ * 2026-10-29 into an empty home and on Windows 11 x64 on 2026-11-29, from PowerShell into
+ * `C:\tizen-studio` (about 3 minutes, 422 MB; `tizen version` → 2.5.25, `sdb version` → 4.2.25, bundled
+ * OpenJDK 1.8.0_242). The optional Certificate Manager step was not run on Windows; Linux not run.
  */
 function sdkGuide(os: HostOs, arch: string): FixGuide {
     const dir = studioDir(os);
@@ -93,13 +106,15 @@ function sdkGuide(os: HostOs, arch: string): FixGuide {
     const rosetta = os === 'macos' && arch === 'aarch64';
     const install = {
         macos: `chmod +x ~/Downloads/${cliFile} && ~/Downloads/${cliFile} --accept-license ${dir}`,
-        windows: `%USERPROFILE%\\Downloads\\${cliFile} --accept-license ${dir}`,
+        // PowerShell: `&` runs a quoted path, and `$env:` is its spelling of %USERPROFILE% — which
+        // PowerShell does not expand (it fails with "The module '%USERPROFILE%' could not be loaded").
+        windows: `& "$env:USERPROFILE\\Downloads\\${cliFile}" --accept-license ${dir}`,
         linux: `chmod +x ~/Downloads/${cliFile} && ~/Downloads/${cliFile} --accept-license ${dir}`,
     }[os];
     const packageManager = os === 'windows'
         ? `${dir}\\package-manager\\package-manager-cli.exe`
         : `${dir}/package-manager/package-manager-cli.bin`;
-    const shell = os === 'windows' ? 'Command Prompt' : 'Terminal';
+    const shell = os === 'windows' ? 'PowerShell' : 'Terminal';
 
     const steps = [
         ...(rosetta
@@ -109,7 +124,8 @@ function sdkGuide(os: HostOs, arch: string): FixGuide {
         `Download the Tizen Studio ${STUDIO_VERSION} CLI installer below (${cliFile}). ` +
         'It is the last Tizen Studio release, and the IDE is not needed.',
         `Install it without any window — in ${shell}: ${install}. It brings the Tizen CLI, sdb, ` +
-        'its own Java and the certificate tools the signed install needs.',
+        'its own Java and the certificate tools the signed install needs. It prints almost nothing ' +
+        `and takes a few minutes (about 3 on Windows) — wait until ${shell} gives the prompt back.`,
         `--accept-license accepts Samsung's Tizen SDK licence for you. To read it first, run the ` +
         `installer with --show-license.`,
         `Keep the location ${dir} — the QA tool looks there. Then press "Check again".`,
