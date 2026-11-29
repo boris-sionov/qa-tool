@@ -61,9 +61,28 @@ pub struct TizenPrerequisites {
     pub arch: &'static str,
 }
 
-const INSTALL_STUDIO_HINT: &str =
+/// On Windows the QA Tool setup installs Samsung's tools into its own folder, so that is the fix.
+const INSTALL_STUDIO_HINT: &str = if cfg!(windows) {
+    "Run the QA Tool setup again and answer Yes when it asks to install Samsung's Tizen tools \
+     (they are installed inside QA Tool's folder)."
+} else {
     "Install the Tizen Studio CLI, then Certificate Manager and the Samsung Certificate \
-     Extension with package-manager-cli — the steps below have the commands.";
+     Extension with package-manager-cli — the steps below have the commands."
+};
+
+/// Windows Smart App Control refuses unsigned programs it has no reputation for, with
+/// "An Application Control policy has blocked this file" (os error 4551). Reinstalling does not
+/// help, so the hint says what it is instead of the usual one.
+fn hint_for(error: &str, usual: &str) -> String {
+    if error.contains("4551") || error.contains("Application Control policy") {
+        "Windows Smart App Control blocked this program because it is not code-signed. Reinstalling \
+         does not help; Windows decides this (Windows Security → App & browser control → Smart App \
+         Control)."
+            .to_owned()
+    } else {
+        usual.to_owned()
+    }
+}
 
 /// `tizen version` starts a JVM — about 4 s on an M-series Mac — so the limit is generous.
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -189,7 +208,10 @@ async fn tizen_cli_check(studio: &str) -> PrereqCheck {
                  Tizen Studio repairs it.",
             ),
         },
-        Err(e) => PrereqCheck::fail(ID, LABEL, e, INSTALL_STUDIO_HINT),
+        Err(e) => {
+            let hint = hint_for(&e, INSTALL_STUDIO_HINT);
+            PrereqCheck::fail(ID, LABEL, e, hint)
+        }
     }
 }
 
@@ -206,10 +228,10 @@ async fn studio_sdb_check(studio: &str) -> PrereqCheck {
                 "Reinstall Tizen Studio; `tizen install` connects to the TV through this sdb.",
             ),
         },
-        Err(e) => PrereqCheck::fail(
-            ID, LABEL, e,
-            "Install the Tizen Studio SDK tools; `tizen install` connects to the TV through this sdb.",
-        ),
+        Err(e) => {
+            let hint = hint_for(&e, "Install the Tizen Studio SDK tools; `tizen install` connects to the TV through this sdb.");
+            PrereqCheck::fail(ID, LABEL, e, hint)
+        }
     }
 }
 
@@ -262,7 +284,7 @@ async fn java_check(studio: &str) -> PrereqCheck {
 async fn bundled_sdb_check<R: Runtime>(app: &AppHandle<R>) -> PrereqCheck {
     const ID: &str = "sdb";
     const LABEL: &str = "Bundled sdb";
-    const HINT: &str = "Reinstall the Smart TV QA Tool. In a dev checkout, run `npm run setup` to \
+    const HINT: &str = "Reinstall QA Tool. In a dev checkout, run `npm run setup` to \
                         fetch the sdb binary into src-tauri/binaries/.";
     let cmd = match app.shell().sidecar("sdb") {
         Ok(cmd) => cmd.args(["version"]),
@@ -280,7 +302,11 @@ async fn bundled_sdb_check<R: Runtime>(app: &AppHandle<R>) -> PrereqCheck {
                 None => PrereqCheck::fail(ID, LABEL, format!("No version reported: {}", first_line(&text)), HINT),
             }
         }
-        Ok(Err(e)) => PrereqCheck::fail(ID, LABEL, format!("Does not run: {e}"), HINT),
+        Ok(Err(e)) => {
+            let detail = format!("Does not run: {e}");
+            let hint = hint_for(&detail, HINT);
+            PrereqCheck::fail(ID, LABEL, detail, hint)
+        }
         Err(_) => PrereqCheck::fail(ID, LABEL, "Did not answer within 30 s", HINT),
     }
 }
@@ -334,6 +360,13 @@ fn first_line(output: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_a_smart_app_control_block_instead_of_saying_reinstall() {
+        let blocked = "C:\\x\\sdb.exe does not run: An Application Control policy has blocked this file. (os error 4551)";
+        assert!(hint_for(blocked, "Reinstall").contains("Smart App Control"));
+        assert_eq!(hint_for("Not found at C:\\x\\sdb.exe", "Reinstall"), "Reinstall");
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tizen-prereq-{tag}-{}", std::process::id()));

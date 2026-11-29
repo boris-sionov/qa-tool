@@ -379,10 +379,22 @@ fn pick_cert_profile(
     )))
 }
 
-/// `profiles.xml` lives in `tizen-studio-data`, a sibling of the Tizen Studio
-/// install dir, falling back to the one under $HOME.
+/// `profiles.xml` lives in Tizen Studio's data folder: the one `sdk.info` names
+/// (`TIZEN_SDK_DATA_PATH`), else `tizen-studio-data` beside the install, else the one under $HOME.
 pub(super) fn cert_profiles_path(tizen_studio_path: &str) -> String {
-    if let Some(parent) = std::path::Path::new(tizen_studio_path).parent() {
+    let studio = std::path::Path::new(tizen_studio_path);
+    let from_sdk_info = std::fs::read_to_string(studio.join("sdk.info")).ok().and_then(|info| {
+        info.lines()
+            .find_map(|l| l.trim().strip_prefix("TIZEN_SDK_DATA_PATH=").map(|v| v.trim().to_owned()))
+            .filter(|v| !v.is_empty())
+    });
+    if let Some(data) = from_sdk_info {
+        let candidate = std::path::Path::new(&data).join("profile").join("profiles.xml");
+        if candidate.exists() {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    if let Some(parent) = studio.parent() {
         let candidate = parent.join("tizen-studio-data/profile/profiles.xml");
         if candidate.exists() {
             return candidate.to_string_lossy().into_owned();
@@ -1298,15 +1310,58 @@ pub(crate) async fn tizen_read_wgt_info(file_path: String) -> Result<TizenWgtInf
     })
 }
 
-/// Where Tizen Studio installs by default, in the order `tizen_detect_studio` tries them.
+/// The `tizen-studio` folder inside QA Tool's own install folder — where the Windows setup puts
+/// Samsung's tools, so that removing QA Tool removes them too. (`tizen-studio-data`, Samsung's
+/// profiles and logs, is its sibling.)
+///
+/// On Windows it is spelled with the folder's short (8.3) name when it exists: Tizen Studio cannot
+/// run from a path with spaces (`tizen.bat` leaves its classpath unquoted and fails with "The system
+/// cannot find the file C:\Program."), and Program Files always has one. The setup installs it the same
+/// way, so `sdk.info` and everything else inside agree.
+pub(super) fn bundled_studio_dir() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("tizen-studio");
+    #[cfg(windows)]
+    if let Some(short) = short_path(&dir) {
+        return Some(short);
+    }
+    Some(dir.to_string_lossy().into_owned())
+}
+
+/// The Windows short (8.3) spelling of an existing path — `C:\PROGRA~1\QATOOL~1\tizen-studio` —
+/// or `None` when the path does not exist or the drive keeps no short names.
+#[cfg(windows)]
+pub(super) fn short_path(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(long_path: *const u16, short_path: *mut u16, len: u32) -> u32;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: `wide` is NUL-terminated and `buf` is writable for `buf.len()` UTF-16 units.
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    Some(std::ffi::OsString::from_wide(&buf[..len]).to_string_lossy().into_owned())
+}
+
+/// Where Tizen Studio is looked for, in the order `tizen_detect_studio` tries them. On Windows
+/// QA Tool's own folder comes first, so a copy elsewhere never wins over the one the setup installed.
 pub(super) fn studio_candidates(home: &str) -> Vec<String> {
-    vec![
+    let mut list = Vec::new();
+    if cfg!(windows) {
+        list.extend(bundled_studio_dir());
+    }
+    list.extend([
         format!("{home}/tizen-studio"),
         format!("{home}/.local/share/tizen-studio"),
         "/opt/tizen-studio".to_owned(),
-        // The Windows installer's default.
+        // Samsung's own installer's default on Windows; only used when nothing is inside QA Tool.
         r"C:\tizen-studio".to_owned(),
-    ]
+    ]);
+    list
 }
 
 #[tauri::command]
@@ -1335,8 +1390,8 @@ pub(crate) async fn tizen_detect_studio(home_dir: String) -> Result<TizenStudioI
             .find_map(|l| l.strip_prefix("TIZEN_SDK_VERSION=").map(str::to_owned))
             .unwrap_or_else(|| "unknown".to_owned());
 
-        let profiles_path = format!("{home}/tizen-studio-data/profile/profiles.xml");
-        let profiles = parse_cert_profiles(&profiles_path);
+        // The data folder of *this* Tizen Studio — inside QA Tool's folder on Windows, not under home.
+        let profiles = parse_cert_profiles(&cert_profiles_path(path));
 
         return Ok(TizenStudioInfo { path: path.clone(), version, profiles });
     }
@@ -1383,29 +1438,82 @@ fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str
 /// `certificate-manager.exe` is an installer stub that starts nothing. The signed `javaw.exe` is not
 /// affected, and it is all those launchers end up running. javaw is a GUI program, so no console opens.
 #[cfg(windows)]
-fn open_studio_java_tool(studio_path: &str, name: &str, work_dir: &str, java_args: &[String]) -> Result<(), Error> {
+async fn open_studio_java_tool(studio_path: &str, name: &str, work_dir: &str, java_args: &[String]) -> Result<(), Error> {
     let studio = std::path::Path::new(studio_path);
     let javaw = studio.join(r"jdk\bin\javaw.exe");
     if !javaw.exists() {
         return Err(Error::new(format!(
-            "Failed to open {name}: Tizen Studio's Java ({}) is missing. Reinstall the Tizen Studio tools from Samsung > Requirements.",
+            "Failed to open {name}: Samsung's Java ({}) is missing. Run the QA Tool setup again to reinstall Samsung's tools.",
             javaw.display()
         )));
     }
     let dir = studio.join(work_dir);
     if !dir.exists() {
         return Err(Error::new(format!(
-            "{name} is not installed ({} is missing). Install it from Samsung > Requirements.",
+            "{name} is not installed ({} is missing). Run the QA Tool setup again to reinstall Samsung's tools.",
             dir.display()
         )));
     }
-    std::process::Command::new(&javaw)
+    // Start-up flags for Samsung's Java 8: skip bytecode verification of the tool's own jars, compile
+    // with the quick compiler only, and the simplest collector. Measured 2026-11-29: Certificate
+    // Manager's window in 6 s instead of 8-9.6 s. These are desktop tools that run for minutes.
+    const QUICK_START: [&str; 3] = ["-Xverify:none", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"];
+    let mut child = std::process::Command::new(&javaw)
+        .args(QUICK_START)
         .args(java_args)
         .current_dir(&dir)
         .no_window()
         .spawn()
-        .map(|_| ())
-        .map_err(|e| Error::new(format!("Failed to open {name}: {e}")))
+        .map_err(|e| Error::new(format!("Failed to open {name}: {e}")))?;
+
+    // Answer once the tool's window is on screen (a few seconds: it is a Java program), so the UI can
+    // show "Opening…" until then instead of looking as if the click did nothing. A tool that dies
+    // first is reported; one that is still starting after a minute is left to finish on its own.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if has_visible_window(child.id()) {
+            return Ok(());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(Error::new(format!("{name} closed before its window appeared ({status}).")));
+        }
+        if std::time::Instant::now() > deadline {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// Whether the process `pid` has a visible top-level window yet.
+#[cfg(windows)]
+fn has_visible_window(pid: u32) -> bool {
+    type Hwnd = isize;
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(callback: extern "system" fn(Hwnd, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
+    }
+    struct Search {
+        pid: u32,
+        found: bool,
+    }
+    extern "system" fn visit(hwnd: Hwnd, lparam: isize) -> i32 {
+        // SAFETY: `lparam` is the `&mut Search` passed to EnumWindows below, alive for the whole call.
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        let mut owner = 0u32;
+        // SAFETY: plain Win32 calls on a window handle EnumWindows just handed us.
+        let visible = unsafe { GetWindowThreadProcessId(hwnd, &mut owner) != 0 && IsWindowVisible(hwnd) != 0 };
+        if owner == search.pid && visible {
+            search.found = true;
+            return 0; // stop
+        }
+        1
+    }
+    let mut search = Search { pid, found: false };
+    // SAFETY: the callback only touches `search` through the pointer, during this call.
+    unsafe { EnumWindows(visit, &mut search as *mut Search as isize) };
+    search.found
 }
 
 /// The Eclipse launcher jar inside a Certificate Manager folder — its file name carries the build
@@ -1427,14 +1535,14 @@ pub(crate) async fn tizen_open_certificate_manager(studio_path: String) -> Resul
         let tool_dir = std::path::Path::new(&studio_path).join(r"tools\certificate-manager");
         let jar = equinox_launcher_jar(&tool_dir).ok_or_else(|| {
             Error::new(format!(
-                "Certificate Manager is not installed ({} has no Eclipse launcher). Install it from Samsung > Requirements.",
+                "Certificate Manager is not installed ({} has no Eclipse launcher). Run the QA Tool setup again to reinstall Samsung's tools.",
                 tool_dir.display()
             ))
         })?;
         // The memory flags are the ones its eclipse.ini carries; `--add-modules=ALL-SYSTEM`, also in
         // that file, is left out on purpose — the studio's Java 8 refuses it and never starts.
         let args = ["-Dfile.encoding=UTF-8", "-Xms256m", "-Xmx512m", "-jar", &jar].map(String::from);
-        return open_studio_java_tool(&studio_path, "Certificate Manager", r"tools\certificate-manager", &args);
+        return open_studio_java_tool(&studio_path, "Certificate Manager", r"tools\certificate-manager", &args).await;
     }
     #[cfg(not(windows))]
     open_studio_tool(
@@ -1455,7 +1563,7 @@ pub(crate) async fn tizen_open_device_manager<R: Runtime>(app: AppHandle<R>, stu
     {
         // What device-manager.exe runs: its jar plus the IDE's plugin jars, from its own bin folder.
         let args = ["-cp", r"device-ui-3.0.jar;..\..\..\ide\plugins\*", "org.tizen.device.manager.Main"].map(String::from);
-        return open_studio_java_tool(&studio_path, "Device Manager", r"tools\device-manager\bin", &args);
+        return open_studio_java_tool(&studio_path, "Device Manager", r"tools\device-manager\bin", &args).await;
     }
     #[cfg(not(windows))]
     open_studio_tool(

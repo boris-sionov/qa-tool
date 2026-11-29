@@ -76,7 +76,10 @@ fn installer_file(os: &str) -> Result<String, Error> {
 /// (`studio_candidates`) looks.
 fn default_studio_dir(os: &str, home: &str) -> PathBuf {
     if os == "windows" {
-        PathBuf::from(r"C:\tizen-studio")
+        // Inside QA Tool's own folder, so uninstalling QA Tool removes Samsung's tools with it.
+        super::samsung_tizen::bundled_studio_dir()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\tizen-studio"))
     } else {
         Path::new(home).join("tizen-studio")
     }
@@ -140,7 +143,31 @@ pub(crate) async fn tizen_install_studio<R: Runtime>(
     let os = std::env::consts::OS;
     let file = installer_file(os)?;
     let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
-    let studio = default_studio_dir(os, &home);
+    #[allow(unused_mut)]
+    let mut studio = default_studio_dir(os, &home);
+
+    // On Windows the folder is inside Program Files, which only an administrator may write to. The
+    // setup program installs these tools while elevated; this is only the fallback for a PC where it
+    // was skipped, so say so rather than letting Samsung's installer fail with a bare "access denied".
+    if os == "windows" && !tizen_cli(&studio, os).exists() {
+        // The folder may already exist (made by the setup) and still be read-only for this user, so
+        // writing a file is the test, not creating the folder.
+        let probe = studio.join(".qa-tool-write-test");
+        let writable = std::fs::create_dir_all(&studio).and_then(|_| std::fs::write(&probe, b"")).is_ok();
+        let _ = std::fs::remove_file(&probe);
+        if !writable {
+            return Err(Error::new(format!(
+                "QA Tool cannot write to {}. Run the QA Tool setup again and answer Yes when it asks to install Samsung's tools.",
+                studio.display()
+            )));
+        }
+        // Now that the folder exists, spell it without spaces: Tizen Studio does not run from a path
+        // with spaces (see `bundled_studio_dir`).
+        #[cfg(windows)]
+        if let Some(short) = super::samsung_tizen::short_path(&studio) {
+            studio = PathBuf::from(short);
+        }
+    }
 
     let dir = app
         .path()
@@ -432,11 +459,16 @@ mod tests {
 
     #[test]
     fn installs_where_the_prerequisites_check_looks() {
-        assert_eq!(default_studio_dir("windows", r"C:\Users\x"), PathBuf::from(r"C:\tizen-studio"));
+        // On Windows it is QA Tool's own folder (next to the program), not a fixed drive path.
+        assert!(default_studio_dir("windows", r"C:\Users\x").ends_with("tizen-studio"));
         assert_eq!(default_studio_dir("macos", "/Users/x"), Path::new("/Users/x").join("tizen-studio"));
         // `studio_candidates` is what the check searches; the install must land in one of them.
         let home = "/Users/x";
         for os in ["macos", "linux", "windows"] {
+            // The Windows folder is only searched on Windows.
+            if os == "windows" && !cfg!(windows) {
+                continue;
+            }
             // `join` uses the host's separator, `studio_candidates` always writes `/`.
             let dir = default_studio_dir(os, home).to_string_lossy().replace('\\', "/");
             let candidates: Vec<String> = super::super::samsung_tizen::studio_candidates(home)

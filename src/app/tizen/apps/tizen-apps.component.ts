@@ -277,8 +277,13 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
             if (!certProfile) return; // user skipped
         }
 
-        // Get Tizen Studio path (saved when cert was configured)
-        const studioPath = this.state.getStudioPath();
+        // Tizen Studio: the path saved when the certificate was configured, otherwise the one the app
+        // finds (on Windows, inside QA Tool's own folder), which is then remembered.
+        let studioPath = this.state.getStudioPath();
+        if (!studioPath) {
+            studioPath = (await this.sdb.detectTizenStudio().catch(() => null))?.path ?? null;
+            if (studioPath) this.state.setStudioPath(studioPath);
+        }
         if (!studioPath) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Tizen Studio path unknown',

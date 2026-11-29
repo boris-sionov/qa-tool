@@ -113,15 +113,22 @@ export class TizenPrerequisitesComponent implements OnInit {
         }
     }
 
+    /** The tool being opened. The backend answers once its window is up — a few seconds, since both
+     *  are Java programs — so the button says so meanwhile instead of looking like nothing happened. */
+    opening: 'device' | 'certificate' | null = null;
+
     /** Opens Tizen Studio's Device Manager or Certificate Manager from the Studio the check found. */
     async openTool(tool: 'device' | 'certificate'): Promise<void> {
-        if (!this.studioPath) return;
+        if (!this.studioPath || this.opening) return;
+        this.opening = tool;
         try {
             await (tool === 'device'
                 ? this.sdb.openDeviceManager(this.studioPath)
                 : this.sdb.openCertificateManager(this.studioPath));
         } catch (e) {
             this.error = extractMessage(e, `Failed to open ${tool === 'device' ? 'Device' : 'Certificate'} Manager`);
+        } finally {
+            this.opening = null;
         }
     }
 }
