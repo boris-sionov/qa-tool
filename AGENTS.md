@@ -142,6 +142,44 @@ Lite installers are named `QA-Tool-Lite_<version>_<platform>`; for a manual run 
 **Before testing from source, make sure port 4281 is free** (`lsof -i :4281`): a leftover `ng serve`
 from an earlier run keeps serving its old variant, and the new run silently shows that instead.
 
+## Windows Installer (what setup puts on the PC)
+
+Goal: after the setup `.exe` finishes, nothing has to be installed by hand and nothing pops up while
+QA works. `tauri.windows.conf.json` (merged over `tauri.conf.json` on Windows) installs per machine
+into `Program Files` (64-bit, with an uninstaller) and runs `installer-hooks.nsh` after copying:
+
+| Step | What | Why |
+|---|---|---|
+| Visual C++ 2013 **x86 and x64** | `vcredist_x86.exe`, `vcredist_x64.exe`, bundled (`scripts/download-vcredist.ps1`, run by `npm run setup:win` and CI; Microsoft-signature checked) | Samsung's Device Manager and `sdb.exe` are **32-bit**: they need the x86 runtime in `SysWOW64`. The x64 one does not help (Device Manager died with "MSVCR120.dll was not found" while it was installed) |
+| Samsung tools | `scripts/install-samsung-tools.ps1`, after a Yes/No licence question (Yes = Samsung's Tizen SDK licence, `/S` counts as Yes) | Samsung's licence forbids redistribution, so it downloads the CLI installer (~280 MB, into `C:\tizen-studio`) and **Certificate Manager** (~90 MB) from download.tizen.org |
+| Firewall | `netsh` rules for `qa-tool.exe`, `adb.exe`, `sdb.exe`, local subnet only; removed on uninstall | No "allow this app?" prompt mid-work |
+| Android | `AdbWinApi.dll`, `AdbWinUsbApi.dll` bundled next to `adb.exe` | adb fails to start without them |
+
+The MSI does **not** run these hooks (NSIS only). The app has fallbacks: `ensure_vc_runtime`
+(`tizen_install.rs`) installs the x86 runtime before opening Device Manager, and Samsung → Requirements →
+*Install it for me* runs the same download.
+
+**Certificate Manager is installed without Samsung's package manager.** `package-manager-cli install
+Certificate-Manager` pulls ~2 GB and failed here with "Network disconnected" behind the corporate TLS
+gateway. The script reads Samsung's `pkg_list_windows-64`, takes `certificate-manager-product`
+(path + SHA256), verifies it and unpacks its `data` folder into the studio folder with `tar` (not
+`Expand-Archive`: long paths). It does **not** include the Samsung certificate extension (the part that
+creates Samsung certificates); importing an existing profile works without it.
+
+**The Samsung GUI tools are started through the studio's `jdk\bin\javaw.exe`, not their `.exe`**
+(`open_studio_java_tool`, `samsung_tizen.rs`). Their native launchers are unsigned, and Windows Smart
+App Control blocks unsigned programs it has no reputation for ("An Application Control policy has
+blocked this file", Code Integrity events 3077/3033) — it blocked Certificate Manager's `eclipse.exe`
+an hour after letting the same file run. `certificate-manager.exe` is an installer stub that starts
+nothing. `javaw.exe` is signed and is what the launchers run anyway. Two details: Certificate Manager's
+`eclipse.ini` passes `--add-modules=ALL-SYSTEM`, which the studio's Java 8 rejects (JVM never starts), so
+the app starts the Equinox launcher jar itself without it; and Device Manager's classpath is
+`device-ui-3.0.jar;..\..\..\ide\plugins\*` from its `bin` folder.
+
+The same Smart App Control rule is why the bundled `sdb.exe` is 4.2.25 (the one inside Tizen Studio,
+which Windows knows) and not 4.2.36. QA Tool's own `qa-tool.exe` is unsigned too; on a PC with Smart App
+Control enforced it can be blocked until the app is code-signed.
+
 ## Logs
 
 `~/Library/Logs/com.smarttv.qa-tool/QA Tool.log` (macOS), via `tauri_plugin_log`. The folder is the
@@ -222,6 +260,16 @@ they disagree.
 The Cargo package and the binary are both `qa-tool` (library `qa_tool`) — the
 product name `QA Tool` comes from `tauri.conf.json`. On Linux `tauri.linux.conf.json` overrides it to
 `qa-tool`, which names the package, the bundle files and the installed binary (`/usr/bin/qa-tool`).
+
+### Starting Console Tools On Windows — Use `.no_window()`
+
+The app is a GUI process with no console, so every console program it starts on Windows
+(`tizen.bat`, `sdb.exe`, `java.exe`, `arp`, `ipconfig`) opens its own black window unless told
+not to. Entering Samsung ran the requirements check — three or four tools — and flashed that many
+windows (reported 2026-11-29). Any `std::process::Command` or `tokio::process::Command` a plugin
+starts takes `.no_window()` (`plugins/no_window.rs`, `CREATE_NO_WINDOW`; a no-op elsewhere). Sidecars
+started through `tauri-plugin-shell` (`app.shell().sidecar(…)`) already get the flag. GUI programs
+the app opens on purpose (Tizen Studio's Certificate Manager, scrcpy) are left alone.
 
 ### Legacy Names That Hold User Data
 

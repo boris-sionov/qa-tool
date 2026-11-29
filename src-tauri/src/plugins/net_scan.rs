@@ -11,6 +11,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde::Serialize;
 
+use super::no_window::NoWindow;
 use crate::error::Error;
 
 /// 5555 ADB · 3000/3001 LG SSAP, 9922 LG dev-mode SSH · 8001/8002 Samsung remote API,
@@ -235,8 +236,25 @@ fn lg_from_ssdp(ip: Ipv4Addr) -> (Ipv4Addr, LanDevice) {
     (ip, device)
 }
 
+/// Scans every local network this computer is on, not just the one the internet goes out through.
+/// With a full-tunnel VPN (Check Point SASE, …) that route is the VPN's own address, and scanning
+/// its /24 finds nothing — the TVs are on the Wi-Fi next to it.
 fn scan() -> Result<(Vec<LanDevice>, HashMap<Ipv4Addr, String>), Error> {
-    let own = local_ipv4().ok_or_else(|| Error::new("This computer is not on a network"))?;
+    let networks = one_per_subnet(&lan_addresses());
+    if networks.is_empty() {
+        return Err(Error::new("This computer is not on a network"));
+    }
+    let mut devices = Vec::new();
+    let mut lg_urls = HashMap::new();
+    for own in networks {
+        let (found, lg) = scan_subnet(own);
+        devices.extend(found);
+        lg_urls.extend(lg);
+    }
+    Ok((devices, lg_urls))
+}
+
+fn scan_subnet(own: Ipv4Addr) -> (Vec<LanDevice>, HashMap<Ipv4Addr, String>) {
     let [a, b, c, _] = own.octets();
     let in_subnet = |ip: &Ipv4Addr| ip.octets()[..3] == [a, b, c] && *ip != own;
     // shortcut: /24 only, which is what home and office Wi-Fi hand out; a wider subnet needs the real mask.
@@ -268,7 +286,7 @@ fn scan() -> Result<(Vec<LanDevice>, HashMap<Ipv4Addr, String>), Error> {
     });
     lg_urls.extend(direct);
     log::info!("[LAN scan] {}.{}.{}.0/24: {} TVs", a, b, c, tvs.len());
-    Ok((tvs.into_values().collect(), lg_urls))
+    (tvs.into_values().collect(), lg_urls)
 }
 
 fn is_open(ip: Ipv4Addr, port: u16, timeout: Duration) -> bool {
@@ -310,8 +328,65 @@ fn open_ports_parallel(ip: Ipv4Addr, timeout: Duration) -> Vec<u16> {
     })
 }
 
-/// The address the OS would route the internet from. `connect` on UDP sends nothing.
+/// This computer's address on the network the TVs are on — the first of `lan_addresses`, and only
+/// when there is none (no private network up) the address the internet is routed from.
 fn local_ipv4() -> Option<Ipv4Addr> {
+    lan_addresses().first().copied().or_else(route_ipv4)
+}
+
+/// The private addresses this computer has on a real LAN, the best first.
+fn lan_addresses() -> Vec<Ipv4Addr> {
+    let interfaces: Vec<(Ipv4Addr, Ipv4Addr)> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| match i.addr {
+            if_addrs::IfAddr::V4(v4) => Some((v4.ip, v4.netmask)),
+            _ => None,
+        })
+        .collect();
+    pick_lan(&interfaces, route_ipv4())
+}
+
+/// A LAN address is private (10/8, 172.16/12, 192.168/16) on a subnet of more than one host.
+/// A VPN adapter gets a single `/32` address (Check Point SASE: `10.255.20.237/32`), which is
+/// private too but is not a network a TV can be on. Loopback and link-local never are.
+fn is_lan(ip: Ipv4Addr, netmask: Ipv4Addr) -> bool {
+    ip.is_private() && !ip.is_loopback() && !ip.is_link_local() && u32::from(netmask).count_ones() <= 30
+}
+
+/// The LAN addresses among `interfaces` (`(address, netmask)` pairs): the one the internet is
+/// routed from first when it is one of them, then 192.168 before 10 before 172.16 — home and office
+/// Wi-Fi before the virtual networks of Hyper-V, WSL and Docker.
+fn pick_lan(interfaces: &[(Ipv4Addr, Ipv4Addr)], routed: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    let rank = |ip: &Ipv4Addr| match ip.octets()[0] {
+        192 => 0,
+        10 => 1,
+        _ => 2,
+    };
+    let mut lan: Vec<Ipv4Addr> = interfaces.iter().filter(|(ip, mask)| is_lan(*ip, *mask)).map(|(ip, _)| *ip).collect();
+    lan.sort_by_key(|ip| (Some(*ip) != routed, rank(ip)));
+    lan.dedup();
+    lan
+}
+
+/// One address per /24, since the scan covers whole /24s: two adapters on one subnet are one scan.
+fn one_per_subnet(addresses: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+    let mut seen = Vec::new();
+    addresses
+        .iter()
+        .filter(|ip| {
+            let net = ip.octets()[..3].to_vec();
+            let new = !seen.contains(&net);
+            seen.push(net);
+            new
+        })
+        .copied()
+        .collect()
+}
+
+/// The address the OS would route the internet from. `connect` on UDP sends nothing. Behind a
+/// full-tunnel VPN this is the VPN's own address, so it only breaks ties between LAN addresses.
+fn route_ipv4() -> Option<Ipv4Addr> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("8.8.8.8:80").ok()?;
     match socket.local_addr().ok()?.ip() {
@@ -322,7 +397,7 @@ fn local_ipv4() -> Option<Ipv4Addr> {
 
 fn arp_table() -> Vec<Ipv4Addr> {
     let args: &[&str] = if cfg!(windows) { &["-a"] } else { &["-an"] };
-    let Ok(output) = std::process::Command::new("arp").args(args).output() else { return vec![] };
+    let Ok(output) = std::process::Command::new("arp").args(args).no_window().output() else { return vec![] };
     parse_arp(&String::from_utf8_lossy(&output.stdout))
 }
 
@@ -335,6 +410,51 @@ fn parse_arp(text: &str) -> Vec<Ipv4Addr> {
         .filter(|c| !c[2].eq_ignore_ascii_case("ff:ff:ff:ff:ff:ff") && !c[2].eq_ignore_ascii_case("ff-ff-ff-ff-ff-ff"))
         .filter_map(|c| c[1].parse().ok())
         .collect()
+}
+
+#[cfg(test)]
+mod lan_pick_tests {
+    use super::*;
+
+    fn ip(s: &str) -> Ipv4Addr {
+        s.parse().unwrap()
+    }
+
+    const C: &str = "255.255.255.0";
+    const HOST: &str = "255.255.255.255";
+
+    #[test]
+    fn skips_a_vpn_adapter_that_owns_one_address() {
+        // This computer behind Check Point SASE: Wi-Fi on the real LAN, a /32 VPN address.
+        let found = pick_lan(&[(ip("10.255.20.237"), ip(HOST)), (ip("192.168.50.88"), ip(C))], Some(ip("10.255.20.237")));
+        assert_eq!(found, vec![ip("192.168.50.88")]);
+    }
+
+    #[test]
+    fn never_counts_loopback_link_local_or_public_addresses() {
+        let found = pick_lan(
+            &[(ip("127.0.0.1"), ip("255.0.0.0")), (ip("169.254.3.4"), ip("255.255.0.0")), (ip("8.8.4.4"), ip(C))],
+            None,
+        );
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn puts_the_routed_address_first_then_home_before_office_before_virtual() {
+        let all = [
+            (ip("172.20.0.1"), ip("255.255.240.0")),
+            (ip("10.0.0.5"), ip("255.255.255.0")),
+            (ip("192.168.1.9"), ip(C)),
+        ];
+        assert_eq!(pick_lan(&all, None), vec![ip("192.168.1.9"), ip("10.0.0.5"), ip("172.20.0.1")]);
+        assert_eq!(pick_lan(&all, Some(ip("10.0.0.5"))), vec![ip("10.0.0.5"), ip("192.168.1.9"), ip("172.20.0.1")]);
+    }
+
+    #[test]
+    fn scans_each_subnet_once() {
+        let all = [ip("192.168.50.88"), ip("192.168.50.12"), ip("10.0.0.5")];
+        assert_eq!(one_per_subnet(&all), vec![ip("192.168.50.88"), ip("10.0.0.5")]);
+    }
 }
 
 #[cfg(test)]

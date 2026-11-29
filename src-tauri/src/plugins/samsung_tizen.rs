@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, plugin::{Builder, TauriPlugin}, Runtime};
 use tauri_plugin_shell::ShellExt;
+use super::no_window::NoWindow;
 extern crate native_tls;
 
 use base64::Engine as _;
@@ -194,6 +195,7 @@ fn sign_wgt(file_path: &str, profile: &str, tizen_studio_path: &str) -> Result<(
 
     let out = Command::new(&tizen_bin)
         .args(["package", "-t", "wgt", "-s", profile, "--", file_path])
+        .no_window()
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -228,12 +230,13 @@ fn cli_install(serial: &str, file_path: &str, tizen_studio_path: &str) -> Result
 
     // 1. Kill SDB server to drop any existing TizenBrew reverse connection
     //    that would block a fresh sdb connect on port 26101
-    let _ = Command::new(&sdb_bin).args(["kill-server"]).output();
+    let _ = Command::new(&sdb_bin).args(["kill-server"]).no_window().output();
     std::thread::sleep(Duration::from_millis(800));
 
     // 2. Connect fresh
     let conn = Command::new(&sdb_bin)
         .args(["connect", serial])
+        .no_window()
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -246,12 +249,13 @@ fn cli_install(serial: &str, file_path: &str, tizen_studio_path: &str) -> Result
     // 3. Install
     let result = Command::new(&tizen_bin)
         .args(["install", "-n", file_path, "-s", serial])
+        .no_window()
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output();
 
     // 4. Disconnect regardless of install outcome
-    let _ = Command::new(&sdb_bin).args(["disconnect", serial]).output();
+    let _ = Command::new(&sdb_bin).args(["disconnect", serial]).no_window().output();
 
     let out = result.map_err(|e| Error::new(format!("tizen install failed: {e}")))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -1248,6 +1252,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
         move || {
             Command::new(&tb)
                 .args(["install", "-n", &wp, "-s", &s])
+                .no_window()
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .output()
@@ -1344,6 +1349,7 @@ pub(crate) async fn tizen_detect_studio(home_dir: String) -> Result<TizenStudioI
 /// Starts one of Tizen Studio's GUI tools. On macOS each one is an `.app` — the bare
 /// `certificate-manager` binary does not exist there, and `bin/device-manager` is a script without
 /// the execute bit — so it goes through `open`. Linux runs the launcher script with bash.
+#[cfg_attr(windows, allow(dead_code))] // Windows starts these tools through `open_studio_java_tool`
 fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str, windows_exe: &str) -> Result<(), Error> {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -1367,25 +1373,97 @@ fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str
     Ok(())
 }
 
+/// Starts a Tizen Studio GUI tool on Windows through the studio's own JDK (`jdk\bin\javaw.exe`),
+/// from `work_dir` (relative to the studio folder), instead of through the tool's `.exe` stub.
+///
+/// Both tools are Java programs behind a small unsigned native launcher, and those launchers are what
+/// goes wrong on a PC: Windows Smart App Control blocks an unsigned program it has no reputation for
+/// ("An Application Control policy has blocked this file" — it blocked Certificate Manager's
+/// `eclipse.exe` while letting the same file run an hour before), and Certificate Manager's own
+/// `certificate-manager.exe` is an installer stub that starts nothing. The signed `javaw.exe` is not
+/// affected, and it is all those launchers end up running. javaw is a GUI program, so no console opens.
+#[cfg(windows)]
+fn open_studio_java_tool(studio_path: &str, name: &str, work_dir: &str, java_args: &[String]) -> Result<(), Error> {
+    let studio = std::path::Path::new(studio_path);
+    let javaw = studio.join(r"jdk\bin\javaw.exe");
+    if !javaw.exists() {
+        return Err(Error::new(format!(
+            "Failed to open {name}: Tizen Studio's Java ({}) is missing. Reinstall the Tizen Studio tools from Samsung > Requirements.",
+            javaw.display()
+        )));
+    }
+    let dir = studio.join(work_dir);
+    if !dir.exists() {
+        return Err(Error::new(format!(
+            "{name} is not installed ({} is missing). Install it from Samsung > Requirements.",
+            dir.display()
+        )));
+    }
+    std::process::Command::new(&javaw)
+        .args(java_args)
+        .current_dir(&dir)
+        .no_window()
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| Error::new(format!("Failed to open {name}: {e}")))
+}
+
+/// The Eclipse launcher jar inside a Certificate Manager folder — its file name carries the build
+/// (`org.eclipse.equinox.launcher_1.4.0.v20161219-1356.jar`), so it is found rather than named.
+#[cfg(windows)]
+fn equinox_launcher_jar(tool_dir: &std::path::Path) -> Option<String> {
+    std::fs::read_dir(tool_dir.join("plugins"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with("org.eclipse.equinox.launcher_") && n.ends_with(".jar"))
+        .map(|n| format!(r"plugins\{n}"))
+}
+
 #[tauri::command]
 pub(crate) async fn tizen_open_certificate_manager(studio_path: String) -> Result<(), Error> {
+    #[cfg(windows)]
+    {
+        let tool_dir = std::path::Path::new(&studio_path).join(r"tools\certificate-manager");
+        let jar = equinox_launcher_jar(&tool_dir).ok_or_else(|| {
+            Error::new(format!(
+                "Certificate Manager is not installed ({} has no Eclipse launcher). Install it from Samsung > Requirements.",
+                tool_dir.display()
+            ))
+        })?;
+        // The memory flags are the ones its eclipse.ini carries; `--add-modules=ALL-SYSTEM`, also in
+        // that file, is left out on purpose — the studio's Java 8 refuses it and never starts.
+        let args = ["-Dfile.encoding=UTF-8", "-Xms256m", "-Xmx512m", "-jar", &jar].map(String::from);
+        return open_studio_java_tool(&studio_path, "Certificate Manager", r"tools\certificate-manager", &args);
+    }
+    #[cfg(not(windows))]
     open_studio_tool(
         &studio_path,
         "Certificate Manager",
         "tools/certificate-manager/certificate-manager.app",
         "tools/certificate-manager/certificate-manager",
-        r"tools\certificate-manager\certificate-manager.exe",
+        "",
     )
 }
 
 #[tauri::command]
-pub(crate) async fn tizen_open_device_manager(studio_path: String) -> Result<(), Error> {
+pub(crate) async fn tizen_open_device_manager<R: Runtime>(app: AppHandle<R>, studio_path: String) -> Result<(), Error> {
+    // Device Manager is built with Visual C++ 2013 and dies with "MSVCR120.dll was not found"
+    // without it. The setup installs the runtime; this covers a PC that lost it.
+    super::tizen_install::ensure_vc_runtime(&app).await?;
+    #[cfg(windows)]
+    {
+        // What device-manager.exe runs: its jar plus the IDE's plugin jars, from its own bin folder.
+        let args = ["-cp", r"device-ui-3.0.jar;..\..\..\ide\plugins\*", "org.tizen.device.manager.Main"].map(String::from);
+        return open_studio_java_tool(&studio_path, "Device Manager", r"tools\device-manager\bin", &args);
+    }
+    #[cfg(not(windows))]
     open_studio_tool(
         &studio_path,
         "Device Manager",
         "tools/device-manager/bin/device-manager.app",
         "tools/device-manager/bin/device-manager",
-        r"tools\device-manager\bin\device-manager.exe",
+        "",
     )
 }
 

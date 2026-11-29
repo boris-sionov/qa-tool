@@ -16,6 +16,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_shell::ShellExt;
 
+use super::no_window::NoWindow;
 use super::samsung_tizen::studio_candidates;
 use crate::error::Error;
 
@@ -294,6 +295,7 @@ async fn run(bin: &Path, args: &[&str]) -> Result<String, String> {
     }
     let child = tokio::process::Command::new(bin)
         .args(args)
+        .no_window()
         .kill_on_drop(true)
         .output();
     match tokio::time::timeout(RUN_TIMEOUT, child).await {

@@ -10,7 +10,11 @@ $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BinDir     = Join-Path $ScriptDir "..\src-tauri\binaries"
 $TmpDir     = Join-Path $env:TEMP "sdb-download-$(Get-Random)"
 $ZipPath    = Join-Path $TmpDir "sdb.zip"
-$Url        = "https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_4.2.36_windows-64.zip"
+# 4.2.25 on purpose, not the newer 4.2.36: it is the sdb.exe that ships inside Tizen Studio, so
+# Windows Smart App Control knows it. These binaries are not code-signed, and Smart App Control only
+# runs unsigned programs that Microsoft's reputation service recognises — it blocked 4.2.36 with
+# "An Application Control policy has blocked this file" (Code Integrity event 3077) and ran 4.2.25.
+$Url        = "https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_4.2.25_windows-64.zip"
 
 New-Item -ItemType Directory -Force -Path $BinDir  | Out-Null
 New-Item -ItemType Directory -Force -Path $TmpDir  | Out-Null

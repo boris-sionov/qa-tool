@@ -20,6 +20,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 
+use super::no_window::NoWindow;
 use crate::error::Error;
 
 const STUDIO_VERSION: &str = "6.1";
@@ -150,20 +151,28 @@ pub(crate) async fn tizen_install_studio<R: Runtime>(
     let installer = dir.join(&file);
 
     let started = Instant::now();
-    download(&format!("{BASE_URL}{file}"), &installer, &on_progress).await?;
+    let log_path = dir.join("install.log");
+    if tizen_cli(&studio, os).exists() {
+        // Only the Windows runtime (below) may be what is missing: do not reinstall Studio over itself.
+        send(&on_progress, "installing", "Tizen Studio is already installed", 95);
+    } else {
+        download(&format!("{BASE_URL}{file}"), &installer, &on_progress).await?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&installer, std::fs::Permissions::from_mode(0o755))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&installer, std::fs::Permissions::from_mode(0o755))?;
+        }
+
+        let result = run_installer(&installer, &studio, &log_path, started, &on_progress).await;
+        let _ = std::fs::remove_file(&installer);
+        result?;
     }
 
-    let log_path = dir.join("install.log");
-    let result = run_installer(&installer, &studio, &log_path, started, &on_progress).await;
-    let _ = std::fs::remove_file(&installer);
-    result?;
+    send(&on_progress, "installing", "Installing the Visual C++ runtime that Device Manager needs", 96);
+    ensure_vc_runtime(&app).await?;
 
-    send(&on_progress, "verifying", "Checking the install", 96);
+    send(&on_progress, "verifying", "Checking the install", 98);
     if !tizen_cli(&studio, os).exists() {
         return Err(Error::new(format!(
             "The installer finished but {} is missing. Installer output: {}",
@@ -174,6 +183,101 @@ pub(crate) async fn tizen_install_studio<R: Runtime>(
     log::info!("[Tizen install] Studio {STUDIO_VERSION} installed to {}", studio.display());
     send(&on_progress, "done", "Tizen Studio installed", 100);
     Ok(studio.to_string_lossy().into_owned())
+}
+
+// ── Visual C++ 2013 runtime (Windows) ────────────────────────────────────────
+
+/// What `vcredist_x64.exe` exits with when the runtime is there afterwards: 0 installed, 1638 a
+/// same or newer one is already installed, 3010 installed but a restart is pending.
+fn redist_ok(code: i32) -> bool {
+    matches!(code, 0 | 1638 | 3010)
+}
+
+/// Whether the 32-bit Visual C++ 2013 runtime (`msvcr120.dll`) is on this computer. Always true off
+/// Windows. Device Manager and Samsung's sdb.exe are 32-bit programs, so it is the *x86* runtime that
+/// counts: on 64-bit Windows that one lives in `SysWOW64` (`System32` holds the 64-bit one, which
+/// does not help them — Device Manager still died with "MSVCR120.dll was not found" while it was there).
+pub(crate) fn vc_runtime_installed() -> bool {
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let root = Path::new(&root);
+        let wow64 = root.join(r"SysWOW64\msvcr120.dll");
+        // No SysWOW64 folder = 32-bit Windows, where System32 holds the 32-bit runtime.
+        if root.join("SysWOW64").exists() {
+            wow64.exists()
+        } else {
+            root.join(r"System32\msvcr120.dll").exists()
+        }
+    }
+    #[cfg(not(windows))]
+    true
+}
+
+/// The Microsoft package that installs the runtime `vc_runtime_installed` looks for.
+#[cfg(windows)]
+const VCREDIST_FILE: &str = "vcredist_x86.exe";
+
+/// Makes sure the Visual C++ 2013 runtime is installed — Tizen Studio's Device Manager is built
+/// with it and dies with "MSVCR120.dll was not found" otherwise. Samsung's installer does not add it.
+/// The setup program installs it already (`installer-hooks.nsh`); this covers a PC where it is
+/// missing anyway (MSI install, runtime removed). Microsoft's own installer ships inside the app, so
+/// nothing is downloaded. It needs administrator rights, so a normal run raises one UAC prompt.
+pub(crate) async fn ensure_vc_runtime<R: Runtime>(app: &AppHandle<R>) -> Result<(), Error> {
+    #[cfg(windows)]
+    {
+        if vc_runtime_installed() {
+            return Ok(());
+        }
+        let exe = app
+            .path()
+            .resource_dir()
+            .map_err(|e| Error::new(format!("No resource directory: {e}")))?
+            .join(VCREDIST_FILE);
+        if !exe.exists() {
+            return Err(Error::new(format!(
+                "The Visual C++ 2013 runtime installer is missing ({}). Reinstall QA Tool.",
+                exe.display()
+            )));
+        }
+        let code = run_vcredist(&exe).await?;
+        if !redist_ok(code) || !vc_runtime_installed() {
+            return Err(Error::new(format!(
+                "The Visual C++ 2013 runtime did not install (exit code {code}). Run {} yourself as administrator.",
+                exe.display()
+            )));
+        }
+        log::info!("[Tizen install] Visual C++ 2013 runtime installed (exit code {code})");
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+    Ok(())
+}
+
+/// Runs Microsoft's installer silently and returns its exit code. It needs elevation: started
+/// directly it works when this process is already elevated (the per-machine setup), and otherwise
+/// fails with Windows error 740, so it is started again through PowerShell's `RunAs` (one UAC prompt).
+#[cfg(windows)]
+async fn run_vcredist(exe: &Path) -> Result<i32, Error> {
+    const ELEVATION_REQUIRED: i32 = 740;
+    let args = ["/install", "/quiet", "/norestart"];
+    match tokio::process::Command::new(exe).args(args).no_window().status().await {
+        Ok(status) => Ok(status.code().unwrap_or(-1)),
+        Err(e) if e.raw_os_error() == Some(ELEVATION_REQUIRED) => {
+            let script = format!(
+                "$p = Start-Process -FilePath '{}' -ArgumentList '/install','/quiet','/norestart' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+                exe.to_string_lossy().replace('\'', "''"),
+            );
+            let status = tokio::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+                .no_window()
+                .status()
+                .await
+                .map_err(|e| Error::new(format!("Could not start the runtime installer: {e}")))?;
+            Ok(status.code().unwrap_or(-1))
+        }
+        Err(e) => Err(Error::new(format!("Could not start {}: {e}", exe.display()))),
+    }
 }
 
 async fn download(url: &str, to: &Path, on_progress: &Channel<StudioInstallProgress>) -> Result<(), Error> {
@@ -221,6 +325,26 @@ async fn download(url: &str, to: &Path, on_progress: &Channel<StudioInstallProgr
     Ok(())
 }
 
+/// How long the target folder must stay the same, with the Tizen CLI in it, before the install
+/// counts as finished and Samsung's leftover installer process is closed.
+const INSTALLER_IDLE: Duration = Duration::from_secs(60);
+
+/// Closes the installer and the Java it started. `kill` alone ends only the launcher on Windows.
+async fn close_installer(child: &mut tokio::process::Child) {
+    #[cfg(windows)]
+    {
+        if let Some(pid) = child.id() {
+            let _ = tokio::process::Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .no_window()
+                .status()
+                .await;
+            return;
+        }
+    }
+    let _ = child.kill().await;
+}
+
 async fn run_installer(
     installer: &Path,
     studio: &Path,
@@ -239,14 +363,15 @@ async fn run_installer(
         .stderr(Stdio::from(log))
         .kill_on_drop(true);
     // No console window: this is a GUI app, and the installer needs no terminal.
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.no_window();
 
     let mut child = cmd
         .spawn()
         .map_err(|e| Error::new(format!("Could not start the installer {}: {e}", installer.display())))?;
 
     let studio_dir = studio.to_path_buf();
+    let mut last_bytes = u64::MAX;
+    let mut stable_since: Option<Instant> = None;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -263,6 +388,18 @@ async fn run_installer(
             format!("Installing Tizen Studio — {} MB so far", megabytes(bytes)),
             install_percent(bytes),
         );
+        // Run without a window, Samsung's installer finishes copying (about a minute) and then
+        // never exits: its Java process idles with the files complete (seen 2026-11-29, nine
+        // minutes). So "the tools are there and the folder stopped growing for a minute" is done.
+        if tizen_cli(studio, std::env::consts::OS).exists() {
+            if bytes != last_bytes {
+                last_bytes = bytes;
+                stable_since = None;
+            } else if stable_since.get_or_insert_with(Instant::now).elapsed() >= INSTALLER_IDLE {
+                close_installer(&mut child).await;
+                return Ok(());
+            }
+        }
         tokio::time::sleep(Duration::from_secs(2)).await;
     };
 
@@ -339,6 +476,15 @@ mod tests {
         assert_eq!(dir_size(&dir), 42);
         assert_eq!(dir_size(&dir.join("missing")), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn counts_the_exit_codes_that_leave_the_runtime_installed() {
+        assert!(redist_ok(0));
+        assert!(redist_ok(1638)); // a same or newer runtime is already there
+        assert!(redist_ok(3010)); // installed, restart pending
+        assert!(!redist_ok(1603));
+        assert!(!redist_ok(-1));
     }
 
     #[test]
