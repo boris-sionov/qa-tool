@@ -271,6 +271,15 @@ pub(crate) async fn adb_launch<R: Runtime>(app: AppHandle<R>, serial: String, pa
     Ok(())
 }
 
+/// Whether `package_id` is the app on screen now. `adb_launch` returns once the TV has accepted
+/// the start; the app can take several seconds more to draw, which the UI polls this to show.
+#[tauri::command]
+pub(crate) async fn adb_is_foreground<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<bool, Error> {
+    let out = run_adb(&app, &["-s", &serial, "shell", "dumpsys", "activity", "activities"]).await?;
+    let needle = format!(" {package_id}/");
+    Ok(out.lines().any(|l| l.contains("ResumedActivity") && l.contains(&needle)))
+}
+
 #[tauri::command]
 pub(crate) async fn adb_force_stop<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<(), Error> {
     run_adb(&app, &["-s", &serial, "shell", "am", "force-stop", &package_id]).await?;

@@ -138,9 +138,24 @@ export class AppsComponent implements OnInit, OnDestroy {
         }
     }
 
-    launchApp(id: string): void {
-        if (!this.device) return;
-        this.appManager.launch(this.device, id).then(noop);
+    /** App id being launched: its Launch button shows a spinner while the TV accepts the command. */
+    launching: string | null = null;
+
+    async launchApp(id: string): Promise<void> {
+        if (!this.device || this.launching) return;
+        this.launching = id;
+        try {
+            await this.appManager.launch(this.device, id);
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to launch app',
+                message: (e as Error).message,
+                error: e as Error,
+                positive: 'Close',
+            });
+        } finally {
+            this.launching = null;
+        }
     }
 
     killApp(id: string): void {

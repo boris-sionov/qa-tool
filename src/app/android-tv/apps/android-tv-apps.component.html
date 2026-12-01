@@ -61,22 +61,40 @@
               </div>
 
               <div class="app-actions">
-                <button class="app-action primary" type="button" aria-label="Launch" (click)="launchApp(pkg)">
-                  <i class="bi bi-play-fill"></i>
-                  <span>Launch</span>
+                <button class="app-action primary" type="button" aria-label="Launch"
+                        [disabled]="launching.has(pkg.id)" (click)="launchApp(pkg)">
+                  @if (launching.has(pkg.id)) {
+                    <app-spinner size="sm" tone="inherit"/>
+                    <span>Opening</span>
+                  } @else {
+                    <i class="bi bi-play-fill"></i>
+                    <span>Launch</span>
+                  }
                 </button>
                 <a class="app-action secondary" aria-label="Logs" routerLink="../logs"
                    [queryParams]="{pkg: pkg.id, name: pkg.name}">
                   <i class="bi bi-terminal"></i>
                   <span>Logs</span>
                 </a>
-                <button class="app-action warning" type="button" aria-label="Kill" (click)="killApp(pkg)">
-                  <i class="bi bi-stop-fill"></i>
-                  <span>Kill</span>
+                <button class="app-action warning" type="button" aria-label="Kill"
+                        [disabled]="killing.has(pkg.id)" (click)="killApp(pkg)">
+                  @if (killing.has(pkg.id)) {
+                    <app-spinner size="sm" tone="inherit"/>
+                    <span>Stopping</span>
+                  } @else {
+                    <i class="bi bi-stop-fill"></i>
+                    <span>Kill</span>
+                  }
                 </button>
-                <button class="app-action danger" type="button" aria-label="Remove" (click)="removePackage(pkg)">
-                  <i class="bi bi-trash"></i>
-                  <span>Remove</span>
+                <button class="app-action danger" type="button" aria-label="Remove"
+                        [disabled]="removing.has(pkg.id)" (click)="removePackage(pkg)">
+                  @if (removing.has(pkg.id)) {
+                    <app-spinner size="sm" tone="inherit"/>
+                    <span>Removing</span>
+                  } @else {
+                    <i class="bi bi-trash"></i>
+                    <span>Remove</span>
+                  }
                 </button>
               </div>
             </article>

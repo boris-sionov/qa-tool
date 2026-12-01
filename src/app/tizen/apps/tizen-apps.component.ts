@@ -346,15 +346,24 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         }
     }
 
-launchApp(app: SdbAppInfo): void {
-        if (!this.serial) return;
-        this.sdb.launch(this.serial, app.runtimeId || app.id)
-            .catch(e => MessageDialogComponent.open(this.modalService, {
+    /** App id being launched: its Launch button shows a spinner while the TV accepts the command. */
+    launching: string | null = null;
+
+    async launchApp(app: SdbAppInfo): Promise<void> {
+        if (!this.serial || this.launching) return;
+        this.launching = app.id;
+        try {
+            await this.sdb.launch(this.serial, app.runtimeId || app.id);
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to launch app',
                 message: (e as Error).message,
                 error: e as Error,
                 positive: 'Close',
-            }));
+            });
+        } finally {
+            this.launching = null;
+        }
     }
 
     async killApp(app: SdbAppInfo): Promise<void> {

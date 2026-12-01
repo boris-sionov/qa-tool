@@ -1352,6 +1352,7 @@ fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str
     } else if cfg!(target_os = "windows") {
         std::process::Command::new(format!(r"{studio_path}\{windows_exe}"))
     } else {
+            super::adb::adb_is_foreground,
         let mut c = std::process::Command::new("bash");
         c.arg(format!("{studio_path}/{unix_bin}"));
         c

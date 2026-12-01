@@ -177,6 +177,10 @@ export class AdbService implements DeviceProvider {
         return invoke<void>('plugin:adb-manager|adb_launch', {serial, packageId});
     }
 
+    async isForeground(serial: string, packageId: string): Promise<boolean> {
+        return invoke<boolean>('plugin:adb-manager|adb_is_foreground', {serial, packageId});
+    }
+
     /** Streams the app's logcat lines (the whole device's when `packageId` is empty); `null` arrives once when the stream ends. `clear` empties the TV's log first. */
     async logcatStart(serial: string, packageId: string, onLine: (line: string | null) => void, clear = false): Promise<void> {
         const channel = new Channel<string | null>();

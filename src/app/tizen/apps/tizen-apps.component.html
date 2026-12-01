@@ -80,9 +80,15 @@
                     <span>Inspect</span>
                   </button>
                 }
-                <button class="app-action primary" type="button" aria-label="Launch" (click)="launchApp(app)">
-                  <i class="bi bi-play-fill"></i>
-                  <span>Launch</span>
+                <button class="app-action primary" type="button" aria-label="Launch"
+                        [disabled]="launching === app.id" (click)="launchApp(app)">
+                  @if (launching === app.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                    <span>Opening</span>
+                  } @else {
+                    <i class="bi bi-play-fill"></i>
+                    <span>Launch</span>
+                  }
                 </button>
                 <button class="app-action warning" type="button" aria-label="Kill" (click)="killApp(app)"
                         [disabled]="killing === app.id">

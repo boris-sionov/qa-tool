@@ -8,6 +8,7 @@ permissions = [
   "allow-adb-get-prop",
   "allow-adb-launch",
   "allow-adb-force-stop",
+  "allow-adb-is-foreground",
   "allow-adb-uninstall",
   "allow-adb-install",
   "allow-adb-list-usb-devices",
