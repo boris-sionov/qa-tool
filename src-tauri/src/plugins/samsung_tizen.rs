@@ -9,7 +9,6 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, plugin::{Builder, TauriPlugin}, Runtime};
-use tauri_plugin_shell::ShellExt;
 use super::no_window::NoWindow;
 extern crate native_tls;
 
@@ -210,63 +209,6 @@ fn sign_wgt(file_path: &str, profile: &str, tizen_studio_path: &str) -> Result<(
         )));
     }
     Ok(())
-}
-
-/// Installs a signed WGT using the Tizen CLI.
-/// Connects SDB, installs, then disconnects — clean state every time.
-fn cli_install(serial: &str, file_path: &str, tizen_studio_path: &str) -> Result<String, Error> {
-    #[cfg(target_os = "windows")]
-    let sdb_bin   = format!(r"{tizen_studio_path}\tools\sdb.exe");
-    #[cfg(target_os = "windows")]
-    let tizen_bin = format!(r"{tizen_studio_path}\tools\ide\bin\tizen.bat");
-    #[cfg(not(target_os = "windows"))]
-    let sdb_bin   = format!("{tizen_studio_path}/tools/sdb");
-    #[cfg(not(target_os = "windows"))]
-    let tizen_bin = format!("{tizen_studio_path}/tools/ide/bin/tizen");
-
-    if !std::path::Path::new(&tizen_bin).exists() {
-        return Err(Error::new(format!("Tizen CLI not found at {tizen_bin}")));
-    }
-
-    // 1. Kill SDB server to drop any existing TizenBrew reverse connection
-    //    that would block a fresh sdb connect on port 26101
-    let _ = Command::new(&sdb_bin).args(["kill-server"]).no_window().output();
-    std::thread::sleep(Duration::from_millis(800));
-
-    // 2. Connect fresh
-    let conn = Command::new(&sdb_bin)
-        .args(["connect", serial])
-        .no_window()
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| Error::new(format!("sdb connect failed: {e}")))?;
-    let conn_out = String::from_utf8_lossy(&conn.stdout).into_owned();
-    if !conn_out.contains("connected") {
-        return Err(Error::new(format!("Could not connect to {serial}: {conn_out}")));
-    }
-
-    // 3. Install
-    let result = Command::new(&tizen_bin)
-        .args(["install", "-n", file_path, "-s", serial])
-        .no_window()
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output();
-
-    // 4. Disconnect regardless of install outcome
-    let _ = Command::new(&sdb_bin).args(["disconnect", serial]).no_window().output();
-
-    let out = result.map_err(|e| Error::new(format!("tizen install failed: {e}")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let combined = format!("{stdout}{stderr}");
-
-    if combined.contains("install completed") || combined.contains("successfully installed") {
-        Ok(combined)
-    } else {
-        Err(Error::new(combined))
-    }
 }
 
 // ── Certificate profile detection ────────────────────────────────────────────
@@ -1116,7 +1058,7 @@ pub(crate) async fn tizen_daemon_command(serial: String, command: String) -> Res
 /// signing, and the entry it replaces. Both absent for a build we ship no badge for.
 #[tauri::command]
 pub(crate) async fn tizen_install_signed<R: Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     serial: String,
     file_path: String,
     cert_profile: String,
@@ -1144,28 +1086,18 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
         return Err(Error::new(format!("Tizen CLI not found at {tizen_bin}")));
     }
 
-    // Step 1 — Graceful disconnect so the TV's SDB daemon cleans up immediately,
-    //           then kill the local server to drop any lingering TizenBrew tunnel.
-    emit!("disconnecting", "Disconnecting from TizenBrew…", 5);
-    if let Ok(cmd) = app.shell().sidecar("sdb") {
-        let _ = cmd.args(["disconnect", &serial]).output().await;
-    }
-    if let Ok(cmd) = app.shell().sidecar("sdb") {
-        let _ = cmd.args(["kill-server"]).output().await;
-    }
+    // This install never starts Samsung's `sdb.exe`: it is unsigned, Windows Smart App Control blocks
+    // it on and off, and QA Tool speaks the SDB protocol itself. That is also why there is no
+    // `sdb disconnect` / `kill-server` first any more — those only released a session that a local
+    // sdb server was holding, and none is started here.
 
-    // Step 2 — Short wait for the TV daemon to finish cleanup
-    emit!("waiting", "Waiting for port to release…", 15);
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-
-    // Step 3 — Match the certificate profile to this TV (see `pick_cert_profile`).
+    // Step 1 — Match the certificate profile to this TV (see `pick_cert_profile`).
     //
-    // Before the connect, not after: the TV's SDB daemon serves one session at a time, and once
-    // the local sdb server holds it every other socket to port 26101 is reset by peer. Reading the
-    // DUID here — the tunnel dropped, the server not yet reconnected — is the one window where it
-    // answers. It also means a certificate that cannot work fails the install before it spends
-    // time connecting and signing.
-    emit!("certificate", "Matching certificate to TV…", 20);
+    // First, before anything holds the TV: its SDB daemon serves one session at a time, and while
+    // another program has it (Device Manager, TizenBrew, an sdb server) every other socket to port
+    // 26101 is reset by peer. Reading the DUID before connecting means a certificate that cannot
+    // work fails the install before it spends time signing.
+    emit!("certificate", "Matching certificate to TV…", 10);
     let profiles = parse_cert_profiles(&cert_profiles_path(&tizen_studio_path));
     let duid = {
         let s = serial.clone();

@@ -296,10 +296,8 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         const icon = await this.environmentIconFor(path);
 
         const INSTALL_STEPS: ProgressStep[] = [
-            {key: 'disconnecting', label: 'Disconnecting from TizenBrew'},
-            {key: 'waiting',       label: 'Waiting for port to release'},
             {key: 'certificate',   label: 'Matching certificate to TV'},
-            {key: 'connecting',    label: 'Connecting with SDB'},
+            {key: 'connecting',    label: 'Connecting to the TV'},
             {key: 'connected',     label: 'Connection established'},
             {key: 'building',      label: icon ? `Building package with the ${icon.label} icon` : 'Building package'},
             {key: 'installing',    label: 'Installing on TV'},

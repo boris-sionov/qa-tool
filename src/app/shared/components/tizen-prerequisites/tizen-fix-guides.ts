@@ -17,7 +17,7 @@ export interface FixLink {
 }
 
 export interface FixGuide {
-    key: 'sdk' | 'java' | 'bundled-sdb';
+    key: 'sdk' | 'java' | 'bundled-sdb' | 'device-manager' | 'certificate-manager';
     title: string;
     /** What to download, when the fix is a download. */
     download?: string;
@@ -165,6 +165,55 @@ function javaGuide(os: HostOs, arch: string): FixGuide {
     };
 }
 
+/**
+ * Device Manager comes with Tizen Studio's CLI installer. On Windows it is a 32-bit program and also
+ * needs Microsoft's Visual C++ 2013 runtime (x86), which the QA Tool setup installs.
+ */
+function deviceManagerGuide(os: HostOs): FixGuide {
+    return {
+        key: 'device-manager',
+        title: 'Get Device Manager working',
+        links: [],
+        steps: os === 'windows'
+            ? [
+                'If the check says the Visual C++ runtime is missing, install it — in PowerShell: ' +
+                'winget install Microsoft.VCRedist.2013.x86 (the QA Tool setup does this too).',
+                `If Device Manager itself is missing, reinstall Tizen Studio (above) into ${studioDir(os)}.`,
+                'Press "Check again".',
+            ]
+            : [
+                `Device Manager comes with the Tizen Studio install: reinstall it (above) into ${studioDir(os)}.`,
+                'Press "Check again".',
+            ],
+    };
+}
+
+/**
+ * Certificate Manager is not in Tizen Studio's CLI installer; Samsung's package manager (which the
+ * installer put in the studio folder) adds it. The package pulls in a lot of other Samsung packages
+ * (about 2 GB, over 10 minutes), and it needs a network that lets Samsung's package manager through.
+ */
+function certificateManagerGuide(os: HostOs): FixGuide {
+    const dir = studioDir(os);
+    const packageManager = os === 'windows'
+        ? `${dir}\\package-manager\\package-manager-cli.exe`
+        : `${dir}/package-manager/package-manager-cli.bin`;
+    const shell = os === 'windows' ? 'PowerShell (run as administrator)' : 'Terminal';
+    return {
+        key: 'certificate-manager',
+        title: 'Install Certificate Manager',
+        links: [LINKS.certificates],
+        steps: [
+            `In ${shell}: ${os === 'windows' ? '& "' + packageManager + '"' : packageManager} install --accept-license Certificate-Manager`,
+            '--accept-license accepts Samsung\'s Tizen SDK licence for you. It downloads about 2 GB and ' +
+            'takes more than 10 minutes.',
+            'If it stops with "Network disconnected", the network is blocking Samsung\'s package manager — ' +
+            'ask IT to allow download.tizen.org (plain http and https), or try another network.',
+            'Certificate Manager is only needed to create or import a signing certificate. Press "Check again".',
+        ],
+    };
+}
+
 function bundledSdbGuide(): FixGuide {
     return {
         key: 'bundled-sdb',
@@ -206,6 +255,12 @@ export function fixGuidesFor({checks, studioPath, os, arch}: TizenPrerequisites)
                 break;
             case 'java':
                 add(studioPath ? javaGuide(host, arch) : sdkGuide(host, arch));
+                break;
+            case 'device-manager':
+                add(studioPath ? deviceManagerGuide(host) : sdkGuide(host, arch));
+                break;
+            case 'certificate-manager':
+                add(studioPath ? certificateManagerGuide(host) : sdkGuide(host, arch));
                 break;
         }
     }

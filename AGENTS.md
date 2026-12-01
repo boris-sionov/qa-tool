@@ -236,13 +236,23 @@ the app starts the Equinox launcher jar itself without it; and Device Manager's 
 
 Smart App Control's verdict on an unsigned file is **not stable**: on 2026-11-29 the bundled
 `sdb.exe` (4.2.25, hash `CAB3664F…`) ran at 18:13 and was blocked at 18:51, and Tizen Studio's own
-`tools\sdb.exe` (a different 4.2.25 build) was blocked while the bundled one ran. The script now puts
-the bundled `sdb.exe` into `tools\` itself instead of downloading Samsung's `sdb` package (its
-4.2.25 zip holds that very file; the list's 4.2.36 is the one Smart App Control blocked, and the
-corporate gateway answered both zips with "Web Page Blocked" 403 at some point on 2026-11-29). The
-tizen CLI starts that copy, so the setup adds a firewall rule for it too ("QA Tool (Samsung sdb.exe)").
-The requirements dialog names a Smart App Control block (os error 4551) instead of saying "reinstall". None of this is a fix: on a PC with Smart App Control enforced, the
-real fix is code-signing `qa-tool.exe`, `adb.exe` and `sdb.exe` with a certificate Windows trusts.
+`tools\sdb.exe` (a different 4.2.25 build) was blocked while the bundled one ran. On 2026-12-01, with
+Smart App Control still enforcing, both ran. The same flip hit a freshly compiled Rust test
+executable (`qa_tool-….exe`, os error 4551), passed on a plain re-run, and was blocked again when run
+directly.
+
+**So QA Tool starts no `sdb.exe` at all — that is the fix, not a workaround.** The signed install
+pushes the package and runs `vd_appinstall` over the app's own SDB connection (see "Signed WGT
+Install Flow"), the requirements dialog no longer checks either `sdb`, and `grep sidecar("sdb")` /
+`tools\sdb` in `src-tauri/src` finds nothing. The `sdb` sidecar is still *bundled* (`externalBin`
+needs the file at build time) but never started; an unstarted file cannot be blocked. What still
+needs `sdb.exe` is Samsung's own Device Manager, which runs it internally — it opens, and shows no
+TVs while Windows blocks it; QA Tool does not need it for anything. The one unsigned program that
+does run is `qa-tool.exe` itself; it has run on every PC so far, and code-signing it is the only fix
+if Windows ever blocks it.
+
+A runtime test with every `sdb.exe` moved away was planned and **could not be completed**: Windows
+blocked the freshly built test executable first. The static check (no code starts it) stands.
 
 ## Logs
 
@@ -561,20 +571,26 @@ for `sdb dlog`.
 The CI build double-packages WGTs: files appear at root (unsigned) AND inside `.buildResult/` (signed).
 The TV rejects unsigned WGTs with error `[118, -12]`.
 
-Pipeline:
-1. `sdb disconnect <ip>:26101` — TV daemon releases session
-2. `sdb kill-server` — drops local daemon + any TizenBrew reverse tunnel
-3. Wait 1000ms
-4. Match the certificate profile to the TV (see below) — **before** the connect
-5. `sdb connect <ip>:26101` — retry up to 4×, 1.5s apart
-6. Stage — strip root entries, keep only `.buildResult/` content, swap in the environment icon
-7. Sign — `tizen package -t wgt -s <profile>`
-8. `tizen install -n file.wgt -s <ip>:26101`
-9. `sdb disconnect` — cleanup
+Pipeline (`tizen_install_signed`) — **Samsung's `sdb.exe` is never started** (see "Smart App Control" below):
+1. Match the certificate profile to the TV (see below) — reads the TV's DUID first, before anything
+   holds the TV
+2. Reach the TV with QA Tool's own SDB handshake (`sdb_connect`), up to 4 attempts, 1.5 s apart
+3. Stage — strip root entries, keep only `.buildResult/` content, swap in the environment icon
+4. Sign — `tizen package -t wgt -s <profile>` (needs no sdb; checked with sdb blocked)
+5. Install on the TV (`install_on_tv`): push the package to `/opt/usr/apps/tmp/<file>` over the
+   app's own SDB connection, then run `0 vd_appinstall <app id> <path>` in the TV's shell (newer
+   firmware: `0 appinstall <app id> <file>` with the file under `sdk_tools`). Success is the Tizen
+   CLI's own test: a line with `install completed`. This is what `tizen install` does for a TV
+   (`tizen-new-cli.jar`: `SecureCmdVer1_0`, `InstallCLICommand`) — it is only that CLI's carrier,
+   `sdb.exe`, that is left out. A TV answer containing "fail" is returned as it is
+   (`install failed[118, -12]`…); only silence moves on to the other command.
+   Read-only probes against a real TV on 2026-12-01: `vd_appinstall` answers
+   `app_id[X.Y] install start … download failed[16]` for a missing package. **Not yet run with a
+   package signed for that TV** — needs the team's certificate profile.
 
-`sdb disconnect` must come before `kill-server`: `kill-server` only kills the Mac-side daemon; the TV
-still holds its session. `sdb disconnect` sends a proper teardown so the TV releases the port.
-
+There is no `sdb disconnect` / `kill-server` step any more: they released a session a *local sdb
+server* was holding, and none is started. If another program holds the TV (Device Manager,
+TizenBrew, another sdb), the connect fails and the message says to close it.
 `stage_wgt` always writes to a temp file, even when the WGT needs no restructuring — signing
 rewrites the file in place and the source is the user's download. The temp file is deleted on every
 exit path.
@@ -635,16 +651,18 @@ Samsung Manage page, opens it any time, and turns amber while something is missi
 Manager** (on macOS through `open` on their `.app` bundles — the bare binaries the code used to
 start are not there, or not executable).
 The dialog (`plugins/tizen_prereq.rs` behind it) lists each check with ✓ / ! / ✕, what it found and how to fix it.
-Only the signed install needs anything on the machine — list, launch, kill and debug speak SDB over
-TCP themselves — so the checks are what that flow calls:
+Only the signing needs anything on the machine — list, launch, kill, debug and the install itself
+speak SDB over TCP themselves — so the checks are what that flow calls, plus the two Samsung tools
+QA opens from this dialog. **Neither `sdb` is checked, because nothing starts either** (they were
+removed on 2026-12-01; see "Smart App Control"):
 
 | Check | Fails when |
 |---|---|
-| Bundled sdb | the `sdb` sidecar is missing or `sdb version` does not answer |
 | Tizen Studio | neither the saved path (`smart-tv-qa-tizen-studio-path`) nor a default location holds `tools/ide/bin/tizen`; a saved path that has gone missing fails even if another install is found, since the install uses the saved one |
 | Tizen CLI | `tizen version` does not print `Tizen CLI x.y.z` |
-| Tizen Studio sdb | `<studio>/tools/sdb version` fails — `tizen install` connects through it |
 | Java for the Tizen CLI | the Java `tizen.sh` would pick (`sdk.info` `JDK_PATH`, then `<studio>/jdk`, then `java` on the PATH) does not answer `-version` |
+| Device Manager | the file QA Tool starts it from is missing (Windows `tools\device-manager\bin\device-ui*.jar`), **or on Windows the 32-bit Visual C++ 2013 runtime is missing** (`SysWOW64\msvcr120.dll`) |
+| Certificate Manager | the file QA Tool starts it from is missing (Windows `tools\certificate-manager\plugins\org.eclipse.equinox.launcher_*.jar`). Not in the CLI installer; Samsung's package manager adds it |
 Certificate profiles and the TVs they cover are not on the list (dropped in `34ecf28`): they are set up
 after the install, and `tizen_install_signed` checks them per TV anyway.
 

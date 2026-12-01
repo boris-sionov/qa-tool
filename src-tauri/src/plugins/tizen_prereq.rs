@@ -2,19 +2,21 @@
 // checked up front so a QA machine missing a piece finds out before an install fails halfway.
 //
 // What needs what: listing, launching, killing and debugging apps speak the SDB protocol over
-// TCP themselves and need nothing installed. The signed install is the one that leans on the
-// machine — the bundled `sdb` sidecar (disconnect / kill-server / connect), Tizen Studio's
-// `tizen` CLI (package + install), the `sdb` the CLI itself calls and the Java the CLI runs on.
+// TCP themselves and need nothing installed. The signed install leans on the machine only for
+// signing — Tizen Studio's `tizen` CLI (`package`) and the Java it runs on; the package then goes
+// to the TV over QA Tool's own SDB connection.
+//
+// **Samsung's `sdb.exe` is not checked, because nothing starts it.** It is unsigned and Windows
+// Smart App Control blocks it on and off, so no flow of QA Tool runs it any more; listing it here
+// would only put a ✕ on a program that is never used.
 //
 // Only what has to be installed is listed. Certificate profiles and the TVs they cover are set up
-// after that, and the signed install checks them per TV anyway (`tizen_install_signed`). Studio's
-// own sdb shows only when it fails: when it works it is the same tool as the bundled one.
+// after that, and the signed install checks them per TV anyway (`tizen_install_signed`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_shell::ShellExt;
 
 use super::no_window::NoWindow;
 use super::samsung_tizen::studio_candidates;
@@ -89,7 +91,7 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[tauri::command]
 pub(crate) async fn tizen_check_prerequisites<R: Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     studio_path: Option<String>,
 ) -> Result<TizenPrerequisites, Error> {
     let home = std::env::var("HOME")
@@ -98,26 +100,22 @@ pub(crate) async fn tizen_check_prerequisites<R: Runtime>(
     let saved_studio = studio_path.filter(|p| !p.trim().is_empty());
     let (studio, studio_check) = resolve_studio(saved_studio.as_deref(), &studio_candidates(&home));
 
-    let mut checks = vec![bundled_sdb_check(&app).await, studio_check];
+    let mut checks = vec![studio_check];
 
     match &studio {
         Some(path) => {
-            let (cli, studio_sdb, java) = tokio::join!(
-                tizen_cli_check(path),
-                studio_sdb_check(path),
-                java_check(path),
-            );
+            let (cli, java) = tokio::join!(tizen_cli_check(path), java_check(path));
             checks.push(cli);
-            if studio_sdb.status != CheckStatus::Ok {
-                checks.push(studio_sdb);
-            }
             checks.push(java);
+            checks.push(device_manager_check(path));
+            checks.push(certificate_manager_check(path));
         }
         None => {
             for (id, label) in [
                 ("tizen-cli", "Tizen CLI"),
-                ("studio-sdb", "Tizen Studio sdb"),
                 ("java", "Java for the Tizen CLI"),
+                ("device-manager", "Device Manager"),
+                ("certificate-manager", "Certificate Manager"),
             ] {
                 checks.push(PrereqCheck::fail(id, label, "Needs Tizen Studio", INSTALL_STUDIO_HINT));
             }
@@ -139,13 +137,6 @@ fn tizen_bin(studio: &str) -> PathBuf {
     return Path::new(studio).join(r"tools\ide\bin\tizen.bat");
     #[cfg(not(target_os = "windows"))]
     return Path::new(studio).join("tools/ide/bin/tizen");
-}
-
-fn studio_sdb_bin(studio: &str) -> PathBuf {
-    #[cfg(target_os = "windows")]
-    return Path::new(studio).join(r"tools\sdb.exe");
-    #[cfg(not(target_os = "windows"))]
-    return Path::new(studio).join("tools/sdb");
 }
 
 /// Picks the Tizen Studio to check: the saved path when it holds the CLI, otherwise the first
@@ -215,23 +206,78 @@ async fn tizen_cli_check(studio: &str) -> PrereqCheck {
     }
 }
 
-async fn studio_sdb_check(studio: &str) -> PrereqCheck {
-    const ID: &str = "studio-sdb";
-    const LABEL: &str = "Tizen Studio sdb";
-    let bin = studio_sdb_bin(studio);
-    match run(&bin, &["version"]).await {
-        Ok(out) => match version_line(&out, "Smart Development Bridge") {
-            Some(v) => PrereqCheck::ok(ID, LABEL, format!("{v} — {}", bin.display())),
-            None => PrereqCheck::fail(
-                ID, LABEL,
-                format!("{} did not report a version: {}", bin.display(), first_line(&out)),
-                "Reinstall Tizen Studio; `tizen install` connects to the TV through this sdb.",
-            ),
-        },
-        Err(e) => {
-            let hint = hint_for(&e, "Install the Tizen Studio SDK tools; `tizen install` connects to the TV through this sdb.");
-            PrereqCheck::fail(ID, LABEL, e, hint)
-        }
+// ── Device Manager and Certificate Manager ───────────────────────────────────
+
+/// Whether `dir` holds a file named `<prefix>…<suffix>` — the Windows tools are started through
+/// their jars, whose names carry a version.
+fn has_file_like(dir: &Path, prefix: &str, suffix: &str) -> bool {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with(prefix) && name.ends_with(suffix)
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// The file QA Tool starts Device Manager from (`open_studio_*` in `samsung_tizen.rs`).
+fn device_manager_found(studio: &str) -> bool {
+    let studio = Path::new(studio);
+    #[cfg(target_os = "windows")]
+    return has_file_like(&studio.join(r"tools\device-manager\bin"), "device-ui", ".jar");
+    #[cfg(target_os = "macos")]
+    return studio.join("tools/device-manager/bin/device-manager.app").exists();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    return studio.join("tools/device-manager/bin/device-manager").exists();
+}
+
+/// The file QA Tool starts Certificate Manager from.
+fn certificate_manager_found(studio: &str) -> bool {
+    let studio = Path::new(studio);
+    #[cfg(target_os = "windows")]
+    return has_file_like(&studio.join(r"tools\certificate-manager\plugins"), "org.eclipse.equinox.launcher_", ".jar");
+    #[cfg(target_os = "macos")]
+    return studio.join("tools/certificate-manager/certificate-manager.app").exists();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    return studio.join("tools/certificate-manager/certificate-manager").exists();
+}
+
+/// Device Manager: installed, and on Windows the Visual C++ 2013 runtime it needs — it is a 32-bit
+/// program and dies with "MSVCR120.dll was not found" without it.
+fn device_manager_check(studio: &str) -> PrereqCheck {
+    const ID: &str = "device-manager";
+    const LABEL: &str = "Device Manager";
+    if !device_manager_found(studio) {
+        return PrereqCheck::fail(
+            ID, LABEL,
+            format!("Not found in {studio}"),
+            "Install Tizen Studio (CLI installer or Baseline) — Device Manager comes with it.",
+        );
+    }
+    if !super::tizen_install::vc_runtime_installed() {
+        return PrereqCheck::fail(
+            ID, LABEL,
+            "Installed, but it needs the Microsoft Visual C++ 2013 (32-bit) runtime, which is missing",
+            "Install it with the QA Tool setup, or in PowerShell: winget install Microsoft.VCRedist.2013.x86",
+        );
+    }
+    PrereqCheck::ok(ID, LABEL, format!("Installed — {studio}"))
+}
+
+/// Certificate Manager: the window that creates and imports signing certificates. Not part of
+/// Tizen Studio's CLI installer; Samsung's package manager adds it.
+fn certificate_manager_check(studio: &str) -> PrereqCheck {
+    const ID: &str = "certificate-manager";
+    const LABEL: &str = "Certificate Manager";
+    if certificate_manager_found(studio) {
+        PrereqCheck::ok(ID, LABEL, format!("Installed — {studio}"))
+    } else {
+        PrereqCheck::fail(
+            ID, LABEL,
+            format!("Not found in {studio}"),
+            "Install it with Samsung's package manager: package-manager-cli install --accept-license Certificate-Manager (about 2 GB).",
+        )
     }
 }
 
@@ -276,38 +322,6 @@ async fn java_check(studio: &str) -> PrereqCheck {
             ID, LABEL, e,
             "Reinstall Tizen Studio, which ships its own JDK, or install a Java runtime.",
         ),
-    }
-}
-
-// ── Bundled sdb ──────────────────────────────────────────────────────────────
-
-async fn bundled_sdb_check<R: Runtime>(app: &AppHandle<R>) -> PrereqCheck {
-    const ID: &str = "sdb";
-    const LABEL: &str = "Bundled sdb";
-    const HINT: &str = "Reinstall QA Tool. In a dev checkout, run `npm run setup` to \
-                        fetch the sdb binary into src-tauri/binaries/.";
-    let cmd = match app.shell().sidecar("sdb") {
-        Ok(cmd) => cmd.args(["version"]),
-        Err(e) => return PrereqCheck::fail(ID, LABEL, format!("Not bundled: {e}"), HINT),
-    };
-    match tokio::time::timeout(RUN_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            match version_line(&text, "Smart Development Bridge") {
-                Some(v) => PrereqCheck::ok(ID, LABEL, v),
-                None => PrereqCheck::fail(ID, LABEL, format!("No version reported: {}", first_line(&text)), HINT),
-            }
-        }
-        Ok(Err(e)) => {
-            let detail = format!("Does not run: {e}");
-            let hint = hint_for(&detail, HINT);
-            PrereqCheck::fail(ID, LABEL, detail, hint)
-        }
-        Err(_) => PrereqCheck::fail(ID, LABEL, "Did not answer within 30 s", HINT),
     }
 }
 
@@ -362,6 +376,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finds_the_manager_tools_the_way_the_app_starts_them() {
+        let dir = scratch("managers");
+        let studio = dir.to_string_lossy().into_owned();
+        assert!(!device_manager_found(&studio));
+        assert!(!certificate_manager_found(&studio));
+        assert_eq!(certificate_manager_check(&studio).status, CheckStatus::Fail);
+        #[cfg(target_os = "windows")]
+        {
+            write(&dir.join(r"tools\device-manager\bin\device-ui-3.0.jar"), "");
+            write(&dir.join(r"tools\certificate-manager\plugins\org.eclipse.equinox.launcher_1.4.0.v1.jar"), "");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            write(&dir.join("tools/device-manager/bin/device-manager.app/x"), "");
+            write(&dir.join("tools/certificate-manager/certificate-manager.app/x"), "");
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            write(&dir.join("tools/device-manager/bin/device-manager"), "");
+            write(&dir.join("tools/certificate-manager/certificate-manager"), "");
+        }
+        assert!(device_manager_found(&studio));
+        assert!(certificate_manager_found(&studio));
+        assert_eq!(certificate_manager_check(&studio).status, CheckStatus::Ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn names_a_smart_app_control_block_instead_of_saying_reinstall() {
         let blocked = "C:\\x\\sdb.exe does not run: An Application Control policy has blocked this file. (os error 4551)";
         assert!(hint_for(blocked, "Reinstall").contains("Smart App Control"));
@@ -380,7 +422,7 @@ mod tests {
         std::fs::write(path, body).unwrap();
     }
 
-    /// Runs every check but the bundled sdb against this machine's Tizen Studio and prints them:
+    /// Runs every check against this machine's Tizen Studio and prints them:
     /// `cargo test -p qa-tool tizen_prereq -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
@@ -389,7 +431,12 @@ mod tests {
         let (studio, check) = resolve_studio(None, &studio_candidates(&home));
         let mut checks = vec![check];
         if let Some(path) = &studio {
-            checks.extend([tizen_cli_check(path).await, studio_sdb_check(path).await, java_check(path).await]);
+            checks.extend([
+                tizen_cli_check(path).await,
+                java_check(path).await,
+                device_manager_check(path),
+                certificate_manager_check(path),
+            ]);
         }
         for c in &checks {
             println!("{:?} {}: {}{}", c.status, c.label, c.detail, c.hint.as_deref().map(|h| format!("\n    → {h}")).unwrap_or_default());

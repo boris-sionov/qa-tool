@@ -23,7 +23,7 @@ export interface TizenInfoEntry {
 }
 
 export interface InstallProgress {
-    step: 'disconnecting' | 'waiting' | 'connecting' | 'connected' | 'building' | 'installing' | 'done';
+    step: 'certificate' | 'connecting' | 'connected' | 'building' | 'installing' | 'done';
     message: string;
     percent: number;
 }
