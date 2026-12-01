@@ -1152,10 +1152,10 @@ open questions are in [VIDAA (Hisense) — Implementation Plan](#vidaa-hisense--
     `/api` share one origin, as on `uat-web.freetv.tv`.
   - The only change is to the app's `index.html`: its own origin becomes the proxy's, and
     **Chii's `target.js`** is injected first in `<head>`. Chii is MIT, from github.com/liriliri/chii,
-    and its DevTools frontend ships as an app resource from the `chii` npm devDependency.
+    and its DevTools frontend ships as an app resource (folder `vidaa-devtools/`, copied from the `chii` npm devDependency by `tauri.conf.json`).
     `target.js` speaks the DevTools protocol from inside the page (chobitsu). The same listener
-    relays it at `/__chii/target/<id>` ↔ `/__chii/client/<id>?target=<id>`.
-  - Once the page attaches, Inspect opens `…/__chii/front_end/chii_app.html?ws=…` in the default
+    relays it at `/__devtools/target/<id>` ↔ `/__devtools/client/<id>?target=<id>`.
+  - Once the page attaches, Inspect opens `…/__devtools/front_end/chii_app.html?ws=…` in the default
     browser. Use Chrome or Edge.
   - **Limits:**
     - Network lists JS requests (XHR / fetch: the API, the player's segments), not images or CSS.

@@ -266,8 +266,8 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
                 return;
             }
             const client = Math.random().toString(36).slice(2, 8);
-            const ws = `localhost:${proxy.port}/__chii/client/${client}?target=${target.id}`;
-            await openUrl(`http://localhost:${proxy.port}/__chii/front_end/chii_app.html?ws=${encodeURIComponent(ws)}&rtc=false`);
+            const ws = `localhost:${proxy.port}/__devtools/client/${client}?target=${target.id}`;
+            await openUrl(`http://localhost:${proxy.port}/__devtools/front_end/chii_app.html?ws=${encodeURIComponent(ws)}&rtc=false`);
         } catch (e) {
             this.fail('Inspect failed', errorMessage(e), e);
         } finally {

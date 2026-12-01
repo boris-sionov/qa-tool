@@ -8,9 +8,9 @@
 //!   as they share `uat-web.freetv.tv` in production. Only the app's index.html changes: its own
 //!   origin becomes the proxy's, and Chii's `target.js` is injected first in `<head>`.
 //! - **A Chii server** (MIT, github.com/liriliri/chii), reimplemented here: `target.js` implements
-//!   the DevTools protocol inside the page (chobitsu) and connects to `/__chii/target/<id>`; the
+//!   the DevTools protocol inside the page (chobitsu) and connects to `/__devtools/target/<id>`; the
 //!   DevTools frontend, bundled from the `chii` npm package as an app resource, connects to
-//!   `/__chii/client/<id>?target=<id>`; this relays messages between them.
+//!   `/__devtools/client/<id>?target=<id>`; this relays messages between them.
 //!
 //! One listener per upstream origin, on a fixed port, because the proxied URL is baked into the
 //! TV's app entry at install time and must keep working after the QA tool restarts.
@@ -45,8 +45,8 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::error::Error;
 
-/// Where the Chii server and its files live on every proxy port.
-const CHII: &str = "/__chii/";
+/// Where the DevTools server (Chii) and its files live on every proxy port.
+const DEVTOOLS: &str = "/__devtools/";
 
 /// Answers the TV-side launcher: "the QA tool is here, go through the proxy".
 const PING: &str = "/__qa/ping";
@@ -114,7 +114,7 @@ pub struct VidaaDevtoolsState {
 struct Ctx {
     origin: String,
     port: u16,
-    chii_dir: PathBuf,
+    devtools_dir: PathBuf,
     client: reqwest::Client,
     targets: Targets,
 }
@@ -138,7 +138,7 @@ fn lan_ip_towards(peer: &str) -> Option<String> {
 /// for any origin.
 fn rewrite_index(html: &str, upstream: &str, own: &str) -> String {
     let html = html.replace(upstream, own);
-    let tag = format!(r#"<script src="{own}{CHII}target.js"></script>"#);
+    let tag = format!(r#"<script src="{own}{DEVTOOLS}target.js"></script>"#);
     match html.find("<head").and_then(|start| html[start..].find('>').map(|end| start + end + 1)) {
         Some(at) => format!("{}{}{}", &html[..at], tag, &html[at..]),
         None => format!("{tag}{html}"),
@@ -180,7 +180,7 @@ fn content_type(path: &Path) -> &'static str {
 }
 
 /// Resolves `rel` under the bundled Chii files, refusing anything that climbs out of them.
-fn chii_file(dir: &Path, rel: &str) -> Option<PathBuf> {
+fn devtools_file(dir: &Path, rel: &str) -> Option<PathBuf> {
     let rel = Path::new(rel.trim_start_matches('/'));
     if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return None;
@@ -242,8 +242,8 @@ async fn handle(req: Request<Incoming>, ctx: Arc<Ctx>) -> Result<Response<Body>,
         r.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return Ok(r);
     }
-    let result = if let Some(rest) = path.strip_prefix(CHII) {
-        chii(req, rest.to_owned(), &ctx).await
+    let result = if let Some(rest) = path.strip_prefix(DEVTOOLS) {
+        devtools(req, rest.to_owned(), &ctx).await
     } else {
         proxy(req, &ctx).await
     };
@@ -253,8 +253,8 @@ async fn handle(req: Request<Incoming>, ctx: Arc<Ctx>) -> Result<Response<Body>,
     }))
 }
 
-/// `/__chii/…`: the WebSocket relay, the target list and the bundled frontend files.
-async fn chii(mut req: Request<Incoming>, rest: String, ctx: &Ctx) -> Result<Response<Body>, String> {
+/// `/__devtools/…`: the WebSocket relay, the target list and the bundled frontend files.
+async fn devtools(mut req: Request<Incoming>, rest: String, ctx: &Ctx) -> Result<Response<Body>, String> {
     let is_upgrade = req
         .headers()
         .get(hyper::header::UPGRADE)
@@ -327,7 +327,7 @@ async fn chii(mut req: Request<Incoming>, rest: String, ctx: &Ctx) -> Result<Res
         return Ok(r);
     }
 
-    let file = chii_file(&ctx.chii_dir, &rest).ok_or("bad path")?;
+    let file = devtools_file(&ctx.devtools_dir, &rest).ok_or("bad path")?;
     match tokio::fs::read(&file).await {
         Ok(data) => {
             let mut r = plain(StatusCode::OK, data);
@@ -514,9 +514,9 @@ pub async fn vidaa_devtools_start<R: Runtime>(
             return Ok(DevtoolsProxy { origin, port: proxy.port, lan_ip });
         }
     }
-    let chii_dir = app
+    let devtools_dir = app
         .path()
-        .resolve("chii", BaseDirectory::Resource)
+        .resolve("vidaa-devtools", BaseDirectory::Resource)
         .map_err(|e| Error::new(format!("DevTools files are missing from the app: {e}")))?;
     let port = port_for(&origin);
     let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await.map_err(|e| {
@@ -528,7 +528,7 @@ pub async fn vidaa_devtools_start<R: Runtime>(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| Error::new(e.to_string()))?;
-    let ctx = Arc::new(Ctx { origin: origin.clone(), port, chii_dir, client, targets: state.targets.clone() });
+    let ctx = Arc::new(Ctx { origin: origin.clone(), port, devtools_dir, client, targets: state.targets.clone() });
     let task = tokio::spawn(serve(listener, ctx));
     log::info!("[vidaa-devtools] proxy for {origin} on {lan_ip}:{port}");
     proxies.insert(origin.clone(), Proxy { port, task });
@@ -555,13 +555,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn index_points_at_the_proxy_and_loads_chii_first() {
+    fn index_points_at_the_proxy_and_loads_devtools_first() {
         let html = "<!doctype html><html><head><meta charset=utf-8><script>window.c={hostUrl:'https://uat-web.freetv.tv/apps',baseUrl:'https://web.freetv.tv'}</script>";
         let out = rewrite_index(html, "https://uat-web.freetv.tv", "http://192.168.1.5:8765");
         assert!(out.contains("hostUrl:'http://192.168.1.5:8765/apps'"));
         assert!(out.contains("baseUrl:'https://web.freetv.tv'"), "the API host is left alone");
         assert!(
-            out.contains(r#"<head><script src="http://192.168.1.5:8765/__chii/target.js"></script><meta"#),
+            out.contains(r#"<head><script src="http://192.168.1.5:8765/__devtools/target.js"></script><meta"#),
             "Chii must load before the app: {out}"
         );
     }
@@ -591,11 +591,11 @@ mod tests {
     }
 
     #[test]
-    fn chii_files_cannot_escape_their_folder() {
-        let dir = Path::new("/res/chii");
-        assert_eq!(chii_file(dir, "front_end/chii_app.html"), Some(PathBuf::from("/res/chii/front_end/chii_app.html")));
-        assert_eq!(chii_file(dir, "../secrets"), None);
-        assert_eq!(chii_file(dir, "front_end/../../x"), None);
+    fn devtools_files_cannot_escape_their_folder() {
+        let dir = Path::new("/res/vidaa-devtools");
+        assert_eq!(devtools_file(dir, "front_end/chii_app.html"), Some(PathBuf::from("/res/vidaa-devtools/front_end/chii_app.html")));
+        assert_eq!(devtools_file(dir, "../secrets"), None);
+        assert_eq!(devtools_file(dir, "front_end/../../x"), None);
     }
 
     #[test]
