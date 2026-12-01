@@ -5,8 +5,7 @@
       "binaries/AdbWinApi.dll": "AdbWinApi.dll",
       "binaries/AdbWinUsbApi.dll": "AdbWinUsbApi.dll",
       "binaries/vcredist_x64.exe": "vcredist_x64.exe",
-      "binaries/vcredist_x86.exe": "vcredist_x86.exe",
-      "../scripts/install-samsung-tools.ps1": "install-samsung-tools.ps1"
+      "binaries/vcredist_x86.exe": "vcredist_x86.exe"
     },
     "windows": {
       "nsis": {

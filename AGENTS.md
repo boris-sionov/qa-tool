@@ -144,86 +144,39 @@ from an earlier run keeps serving its old variant, and the new run silently show
 
 ## Windows Installer (what setup puts on the PC)
 
-Goal: after the setup `.exe` finishes, nothing has to be installed by hand and nothing pops up while
-QA works. `tauri.windows.conf.json` (merged over `tauri.conf.json` on Windows) installs per machine
-into `Program Files` (64-bit, with an uninstaller) and runs `installer-hooks.nsh` after copying:
+`tauri.windows.conf.json` (merged over `tauri.conf.json` on Windows) installs per machine into
+`Program Files` (64-bit, with an uninstaller) and runs `installer-hooks.nsh` after copying:
 
 | Step | What | Why |
 |---|---|---|
-| Visual C++ 2013 **x86 and x64** | `vcredist_x86.exe`, `vcredist_x64.exe`, bundled (`scripts/download-vcredist.ps1`, run by `npm run setup:win` and CI; Microsoft-signature checked) | Samsung's Device Manager and `sdb.exe` are **32-bit**: they need the x86 runtime in `SysWOW64`. The x64 one does not help (Device Manager died with "MSVCR120.dll was not found" while it was installed) |
-| Samsung tools | `scripts/install-samsung-tools.ps1`, after a Yes/No licence question (Yes = Samsung's Tizen SDK licence, `/S` counts as Yes) | Samsung's licence forbids redistribution, so it downloads the **10 Samsung packages QA Tool uses** (~290 MB) from download.tizen.org into **QA Tool's own folder**: `<install dir>\tizen-studio`, data in `<install dir>\tizen-studio-data` |
+| Visual C++ 2013 **x86 and x64** | `vcredist_x86.exe`, `vcredist_x64.exe`, bundled (`scripts/download-vcredist.ps1`, run by `npm run setup:win` and CI; Microsoft-signature checked) | Samsung's Device Manager is a **32-bit** program and needs the x86 runtime in `SysWOW64`. The x64 one does not help (Device Manager died with "MSVCR120.dll was not found" while it was installed) |
 | Firewall | `netsh` rules for `qa-tool.exe`, `adb.exe`, `sdb.exe`, local subnet only; removed on uninstall | No "allow this app?" prompt mid-work |
 | Android | `AdbWinApi.dll`, `AdbWinUsbApi.dll` bundled next to `adb.exe` | adb fails to start without them |
 
-**Samsung's tools live inside QA Tool's folder, so uninstalling QA Tool removes them**
-(`NSIS_HOOK_PREUNINSTALL` closes anything running from there and deletes both folders — the setup
-does not know Samsung's files, and Tauri's uninstaller removes the install folder *before*
-`POSTUNINSTALL`). That includes the data folder, i.e. the certificate profiles. On Windows the app
-looks there first (`bundled_studio_dir()` heads `studio_candidates()`); `C:\tizen-studio` is only a
-fallback. Program Files is admin-only, so the script grants Users modify on the two folders the tools
-write to at run time — the data folder and `tools\certificate-manager` — and nothing else. The
-profiles are read from the data folder `sdk.info` names (`cert_profiles_path`). The Samsung wizard
-saves the detected studio path (it used to guess `<home>/tizen-studio` from the certificate's path,
-which on Windows came out as `/Users/<name>/tizen-studio`).
+### Samsung's tools are installed by hand
 
-**Tizen Studio does not run from a path with spaces**, and Program Files always has one: `tizen.bat`
-leaves its classpath and the `sdk.info` path unquoted and fails with "The system cannot find the file
-C:\Program." So the script installs through the folder's 8.3 short name
-(`C:\PROGRA~1\QATOOL~1\tizen-studio`, the same folder), `sdk.info` holds that spelling, and the app
-uses it too (`bundled_studio_dir()` → `short_path()`, `GetShortPathNameW`). If a drive keeps no short
-names the script refuses with a message rather than installing a broken copy. Processes started that
-way report the short path, so the uninstall hook matches both spellings — and reads the path from
-WMI (`Win32_Process.ExecutablePath`), not `Get-Process`: the uninstaller is 32-bit, so its PowerShell
-is too, and a 32-bit `Get-Process` shows no path for the 64-bit `javaw.exe`. The first version
-matched nothing and left `tizen-studio` behind with both tools still open (tested 2026-11-29).
+**The setup installs nothing of Samsung's, and neither does the app.** Samsung's licence forbids
+redistributing the SDK, and every automatic route runs an unsigned program Samsung ships, which
+Windows Smart App Control blocks on and off (see below). So QA installs Tizen Studio themselves, from
+Samsung's own installer, into `C:\tizen-studio` (`~/tizen-studio` on a Mac), and the Samsung →
+Requirements dialog checks it and shows the steps for whatever is missing. (An earlier version
+downloaded Samsung's packages in the setup and had an "Install it for me" button; both were removed on
+2026-12-01. They are in git history: `scripts/install-samsung-tools.ps1`, `tizen_install_studio`.
+`tizen_install_studio` is still compiled in and registered, but no UI calls it.)
 
-Opening Device Manager / Certificate Manager takes a few seconds (Java start-up; Certificate Manager
-~6 s, Device Manager ~2–3 s here). `open_studio_java_tool` passes `-Xverify:none
--XX:TieredStopAtLevel=1 -XX:+UseSerialGC` (Certificate Manager 8–9.6 s → 6 s) and answers only once
-the tool has a visible window (`has_visible_window`, up to 60 s), so the requirements dialog shows
-"Opening…" on the button and keeps it disabled meanwhile — a second click used to start a second copy.
+What to install, checked on Windows 11 on 2026-12-01 with Samsung's **Baseline** installer into
+`C:\tizen-studio` (1.9 GB): Tizen CLI 2.5.25, its Java (1.8.0_242), Device Manager, Certificate
+Manager and `sdb` all present; `tizen package -t wgt` loads. The lighter alternative is the CLI
+installer (`web-cli_Tizen_Studio_6.1_windows-64.exe --accept-license C:\tizen-studio`, 282 MB, 422 MB
+on disk), which does not include Certificate Manager. Samsung's installer refuses a destination that
+already holds an install ("Invalid the destination directory"). The path must have **no spaces**:
+`tizen.bat` leaves its classpath unquoted and fails with "The system cannot find the file C:\Program."
+Nothing in `Program Files` can be the Tizen folder for that reason.
 
-**Only the packages QA Tool uses, not Tizen Studio's installer.** The CLI installer puts 51 packages
-on disk (422 MB: phone/watch platform files, package manager, licence PDFs), takes ~3 minutes and then
-never exits by itself. The script reads Samsung's `pkg_list_windows-64`, downloads these ten in
-parallel, checks each against the list's SHA256 and unpacks each zip's `data` folder with `tar`
-(not `Expand-Archive`: long paths), at most four downloads at a time with up to three tries each,
-then writes `sdk.info` itself — 36–77 s on 2026-11-29 instead of ~5 minutes:
-
-| Package | For | Download |
-|---|---|---|
-| `embedded-java` | the Java 8 everything runs on | 113 MB |
-| `new-common-cli` | `tizen.bat` (install, security profiles) | 54 MB |
-| `new-web-cli` | `tizen package -t wgt` — without it signing fails, `NoClassDefFoundError org/tizen/core/gputil/XMLUtil` | 27 MB |
-| `certificate-generator`, `certificate-encryptor`, `sdk-utils`, `sdk-utils-core` | dependencies of `new-common-cli` | 4.5 MB |
-| `sdb` | dependency of `new-common-cli` — **not downloaded**: the bundled `sdb.exe` is copied in (see below); downloaded, pinned to 4.2.25, only when the script runs without it | 2 MB |
-| `device-manager-product` | Device Manager | 2 MB |
-| `certificate-manager-product` | Certificate Manager | 86 MB |
-
-Checked on Windows 2026-11-29 from a path with a space, via the short name: `tizen version` →
-2.5.25; a throwaway author certificate (`tizen certificate`), `tizen security-profiles add` and
-`tizen package -t wgt` produced a WGT with `author-signature.xml` and `signature1.xml`; Device
-Manager and Certificate Manager opened (started as the app starts them). While signing, nothing was
-written inside the studio folder, only to the data folder; Certificate Manager writes in its own
-folder, Device Manager in the data folder — the two folders the script opens up. Not installed on a TV.
-
-**Progress:** the script opens a small window of its own (`-Gui`, passed unless the setup is silent)
-with two bars — the whole Samsung install and the step in progress — and a status line. Do **not**
-draw into the setup's window from the script: its progress bar belongs to a thread that is blocked
-waiting for the script, and a control created from the NSIS script thread shares input with the UI
-thread; a `SendMessage` to it froze the whole setup (2026-11-29). The setup also starts the script
-hidden, and Windows hides the first window such a process shows, so the script shows it twice.
-
-The MSI does **not** run these hooks (NSIS only). The app has fallbacks: `ensure_vc_runtime`
-(`tizen_install.rs`) installs the x86 runtime before opening Device Manager, and Samsung → Requirements →
-*Install it for me* runs Samsung's full CLI installer — but on an installed copy QA Tool's folder is
-admin-only, so it stops with "run the QA Tool setup again" instead. Re-running the setup retries.
-
-Certificate Manager's own package manager route (`package-manager-cli install Certificate-Manager`)
-pulls ~2 GB and failed with "Network disconnected" behind the corporate TLS gateway — the package list
-route above does not. The Samsung certificate extension (the part that *creates* Samsung certificates)
-is not installed; importing an existing profile works without it.
-
+Not installed by either installer and not needed to sign: Samsung's Certificate Extension (it only
+*creates* Samsung certificates; importing a profile works without it). `profiles.xml` is empty on a
+fresh install — the team's `author.p12` / `distributor.p12` profile has to be imported (Certificate
+Manager or `tizen security-profiles add`).
 **The Samsung GUI tools are started through the studio's `jdk\bin\javaw.exe`, not their `.exe`**
 (`open_studio_java_tool`, `samsung_tizen.rs`). Their native launchers are unsigned, and Windows Smart
 App Control blocks unsigned programs it has no reputation for ("An Application Control policy has

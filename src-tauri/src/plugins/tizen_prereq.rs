@@ -63,14 +63,10 @@ pub struct TizenPrerequisites {
     pub arch: &'static str,
 }
 
-/// On Windows the QA Tool setup installs Samsung's tools into its own folder, so that is the fix.
-const INSTALL_STUDIO_HINT: &str = if cfg!(windows) {
-    "Run the QA Tool setup again and answer Yes when it asks to install Samsung's Tizen tools \
-     (they are installed inside QA Tool's folder)."
-} else {
-    "Install the Tizen Studio CLI, then Certificate Manager and the Samsung Certificate \
-     Extension with package-manager-cli — the steps below have the commands."
-};
+/// Samsung's tools are installed by hand, from Samsung's own installer: nothing in QA Tool installs
+/// them (Windows Smart App Control blocks the unsigned programs such an install would run).
+const INSTALL_STUDIO_HINT: &str =
+    "Install Tizen Studio by hand from Samsung's installer — the steps below have the commands.";
 
 /// Windows Smart App Control refuses unsigned programs it has no reputation for, with
 /// "An Application Control policy has blocked this file" (os error 4551). Reinstalling does not
