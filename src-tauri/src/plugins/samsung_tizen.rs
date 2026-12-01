@@ -1177,35 +1177,36 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     let (cert_profile, note) = pick_cert_profile(cert_profile, duid.as_deref(), &profiles)?;
     emit!("certificate", &note, 22);
 
-    // Step 4 — Connect fresh via SDB (retry up to 4 times, 1.5 s apart)
-    emit!("connecting", "Connecting with SDB…", 25);
+    // Step 4 — Reach the TV over SDB (retry up to 4 times, 1.5 s apart).
+    //
+    // QA Tool speaks the SDB protocol itself (the same connection the app list and launch use), so
+    // this is a handshake with the TV, not `sdb connect`: Samsung's sdb.exe is unsigned, and Windows
+    // Smart App Control blocks it on many PCs. Nothing here starts it, and no local sdb server holds
+    // the TV's single session afterwards.
+    emit!("connecting", "Connecting to the TV…", 25);
     const MAX_ATTEMPTS: u8 = 4;
     let mut last_err = String::new();
     let mut connected = false;
     for attempt in 1..=MAX_ATTEMPTS {
         if attempt > 1 {
-            let msg = format!("Connecting with SDB… (attempt {attempt}/{MAX_ATTEMPTS})");
+            let msg = format!("Connecting to the TV… (attempt {attempt}/{MAX_ATTEMPTS})");
             emit!("connecting", &msg, 25);
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
-        let out = app.shell().sidecar("sdb")
-            .map_err(|e| Error::new(format!("sdb sidecar: {e}")))?
-            .args(["connect", &serial])
-            .output()
-            .await
-            .map_err(|e| Error::new(format!("sdb connect failed: {e}")))?;
-
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let combined = format!("{stdout}{stderr}");
-        if combined.contains("connected") {
-            connected = true;
-            break;
+        let addr = sdb_serial(&serial);
+        match tokio::task::spawn_blocking(move || sdb_connect(&addr).map(drop)).await {
+            Ok(Ok(())) => {
+                connected = true;
+                break;
+            }
+            Ok(Err(e)) => last_err = e.to_string(),
+            Err(e) => last_err = e.to_string(),
         }
-        last_err = combined;
     }
     if !connected {
-        return Err(Error::new(format!("Could not connect to {serial}: {last_err}")));
+        return Err(Error::new(format!(
+            "Could not connect to {serial}: {last_err}\nIf another program holds the TV (Device Manager, TizenBrew, another sdb), close it and try again."
+        )));
     }
     emit!("connected", "Connection established", 35);
 
@@ -1254,40 +1255,131 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     };
     drop(sign_ok);
 
-    // Step 6 — Install via tizen CLI
+    // Step 6 — Install on the TV, without sdb.exe: what `tizen install` does for a TV, done here.
     emit!("installing", "Installing on device…", 68);
-    let serial_d = serial.clone();
-    let install_result = tokio::task::spawn_blocking({
-        let tb = tizen_bin.clone();
-        let wp = work_str.clone();
-        let s  = serial.clone();
-        move || {
-            Command::new(&tb)
-                .args(["install", "-n", &wp, "-s", &s])
-                .no_window()
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-        }
-    }).await.map_err(|e| Error::new(format!("install task: {e}")));
-    // Disconnect regardless of install outcome
-    if let Ok(cmd) = app.shell().sidecar("sdb") {
-        let _ = cmd.args(["disconnect", &serial_d]).output().await;
-    }
+    let app_id = wgt_application_id(&work_str).or_else(|_| extract_tizen_app_id(&work_str));
+    let file_name = std::path::Path::new(&file_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "app.wgt".to_owned());
+    let install_result = match app_id {
+        Ok(app_id) => tokio::task::spawn_blocking({
+            let wp = work_str.clone();
+            let s = serial.clone();
+            move || install_on_tv(&s, &wp, &file_name, &app_id)
+        })
+        .await
+        .map_err(|e| Error::new(format!("install task: {e}")))
+        .and_then(|r| r),
+        Err(e) => Err(e),
+    };
 
     let _ = std::fs::remove_file(&work_path);
 
-    let raw = install_result?
-        .map_err(|e| Error::new(format!("tizen install failed: {e}")))?;
-    let stdout = String::from_utf8_lossy(&raw.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&raw.stderr).into_owned();
-    let combined = format!("{stdout}{stderr}");
+    let combined = install_result?;
+    emit!("done", "Installation complete", 100);
+    Ok(combined)
+}
 
-    if combined.contains("install completed") || combined.contains("successfully installed") {
-        emit!("done", "Installation complete", 100);
-        Ok(combined)
-    } else {
-        Err(Error::new(combined))
+/// The application id a TV install needs: `<tizen:application id="…">` of the package's config.xml
+/// (`kY6012WvBv.FreeTVpreprod`), which is what the Tizen CLI hands to the TV.
+fn wgt_application_id(file_path: &str) -> Result<String, Error> {
+    let xml = wgt_config_xml(file_path)?;
+    regex::Regex::new(r#"<tizen:application[^>]*\bid="([^"]+)""#)
+        .unwrap()
+        .captures(&xml)
+        .map(|c| c[1].trim().to_owned())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::new("config.xml has no <tizen:application id>"))
+}
+
+/// Installs a signed WGT on a Samsung TV the way `tizen install -s <tv>` does, over QA Tool's own SDB
+/// connection instead of through Samsung's `sdb.exe` (unsigned, so Windows Smart App Control blocks it
+/// on many PCs, and with it every signed install).
+///
+/// The Tizen CLI (`tizen-new-cli.jar`, `InstallCLICommand` and `SecureCmdVer*`) does two things on a
+/// TV: it pushes the package to `/opt/usr/apps/tmp/`, then runs `0 vd_appinstall <app id> <path>`
+/// (newer firmware: `0 appinstall …`) in the TV's shell, and calls it a success when the TV's answer
+/// has a line with "install completed". This does the same, with the same success test.
+fn install_on_tv(serial: &str, wgt_path: &str, file_name: &str, app_id: &str) -> Result<String, Error> {
+    // A TV that answers with a failure has given a real answer — the reason (an unsigned package, a
+    // certificate that does not cover this TV: `install failed[118, -12]`) is returned as it is. Only
+    // silence, or a TV that closes the shell on a command it does not know, moves on to the next one.
+    // Checked on a real TV 2026-11-29: `0 vd_appinstall <id> <path>` answers
+    // `app_id[<id>] install start … failed[16]` for a missing package.
+    fn judge(verb: &str, answer: Result<String, Error>, answers: &mut Vec<String>) -> Option<Result<String, Error>> {
+        match answer {
+            Ok(out) if tv_install_succeeded(&out) => Some(Ok(out)),
+            Ok(out) if out.to_lowercase().contains("fail") => Some(Err(Error::new(out))),
+            Ok(out) => {
+                answers.push(format!("{verb}: {}", out.trim()));
+                None
+            }
+            Err(e) => {
+                answers.push(format!("{verb}: {e}"));
+                None
+            }
+        }
+    }
+    let mut answers = Vec::new();
+
+    // 1. `vd_appinstall <app id> <path>`, the package in /opt/usr/apps/tmp.
+    let remote_path = format!("/opt/usr/apps/tmp/{file_name}");
+    tizen_push_file(serial, wgt_path, &remote_path)?;
+    let answer = tizen_run_shell(serial, &format!("0 vd_appinstall {app_id} {remote_path}"));
+    if let Some(done) = judge("vd_appinstall", answer, &mut answers) {
+        return done;
+    }
+
+    // 2. Newer firmware: `appinstall <app id> <file>`, the file named relative to the CLI's work folder
+    //    on the TV (the TV prints `path is /home/owner/share/tmp/sdk_tools/<file>`).
+    tizen_push_file(serial, wgt_path, &format!("/opt/usr/home/owner/share/tmp/sdk_tools/{file_name}"))?;
+    let answer = tizen_run_shell(serial, &format!("0 appinstall {app_id} {file_name}"));
+    if let Some(done) = judge("appinstall", answer, &mut answers) {
+        return done;
+    }
+
+    Err(Error::new(format!("The TV did not confirm the install.\n{}", answers.join("\n"))))
+}
+
+/// The Tizen CLI's own test: a line of the TV's answer says "install completed".
+fn tv_install_succeeded(output: &str) -> bool {
+    output.lines().any(|l| l.contains("install completed")) || output.contains("successfully installed")
+}
+
+#[cfg(test)]
+mod tv_install_tests {
+    use super::*;
+
+    #[test]
+    fn success_is_the_line_the_tizen_cli_looks_for() {
+        assert!(tv_install_succeeded("spend time for wascmd is [1200]ms\npkgid[x] app_id[kY6012WvBv.FreeTV] install completed\n"));
+        assert!(!tv_install_succeeded("install failed[118, -12], reason: Check certificate error\n"));
+        assert!(!tv_install_succeeded(""));
+    }
+
+    /// Against a real TV, without installing anything:
+    /// `QA_TV=192.168.50.55:26101 cargo test -p qa-tool live_tv -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_tv() {
+        let tv = std::env::var("QA_TV").expect("set QA_TV=<ip>:26101");
+        println!("duid: {:?}", read_duid(&tv));
+        for cmd in ["0 getduid", "0 vd_appinstall", "0 appinstall", "0 vd_appinstall X.Y /opt/usr/apps/tmp/none.wgt", "0 appinstall X.Y /opt/usr/apps/tmp/none.wgt"] {
+            println!("--- {cmd}\n{:?}", tizen_run_shell(&tv, cmd));
+        }
+    }
+
+    #[test]
+    fn reads_the_application_id_of_a_package() {
+        use std::io::Write as _;
+        let path = std::env::temp_dir().join(format!("qa-appid-{}.wgt", std::process::id()));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("config.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"<widget id="http://x/y"><tizen:application id="kY6012WvBv.FreeTVpreprod" package="kY6012WvBv"/></widget>"#).unwrap();
+        zip.finish().unwrap();
+        assert_eq!(wgt_application_id(path.to_str().unwrap()).unwrap(), "kY6012WvBv.FreeTVpreprod");
+        let _ = std::fs::remove_file(path);
     }
 }
 
