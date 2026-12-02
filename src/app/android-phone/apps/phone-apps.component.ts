@@ -149,15 +149,13 @@ export class PhoneAppsComponent implements OnInit, OnDestroy {
 
         const progress = ProgressDialogComponent.open(this.modalService);
         const dialog = progress.componentInstance as ProgressDialogComponent;
-        dialog.setSteps(jobs.map((job, i) => ({key: `job${i}`, label: job.label})));
         const results: string[] = [];
         for (const [i, job] of jobs.entries()) {
-            dialog.update(`Installing ${job.label}…`, Math.round(100 * i / jobs.length), `job${i}`);
+            dialog.update('Installing on the phone', Math.round(100 * i / jobs.length));
             try {
                 await this.installJob(job);
                 results.push(`✓ ${job.label}`);
             } catch (e) {
-                dialog.fail(`job${i}`);
                 results.push(`✕ ${job.label} — ${extractMessage(e, 'failed')}`);
             }
         }

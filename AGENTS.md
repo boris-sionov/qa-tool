@@ -530,9 +530,21 @@ Pipeline (`tizen_install_signed`) — **Samsung's `sdb.exe` is never started** (
 2. Reach the TV with QA Tool's own SDB handshake (`sdb_connect`), up to 4 attempts, 1.5 s apart
 3. Stage — strip root entries, keep only `.buildResult/` content, swap in the environment icon
 4. Sign — `tizen package -t wgt -s <profile>` (needs no sdb; checked with sdb blocked)
-5. Install on the TV (`install_on_tv`): push the package to `/opt/usr/apps/tmp/<file>` over the
-   app's own SDB connection, then run `0 vd_appinstall <app id> <path>` in the TV's shell (newer
-   firmware: `0 appinstall <app id> <file>` with the file under `sdk_tools`). Success is the Tizen
+5. Install on the TV (`install_on_tv`): push the package to
+   `/home/owner/share/tmp/sdk_tools/<file>` over the app's own SDB connection, then run
+   `0 vd_appinstall <app id> <path>` in the TV's shell (newer firmware: `0 appinstall <app id>
+   <file>`, the file named relative to that folder). Two things found on a real TV on 2026-12-01,
+   each of which made the first version stall for minutes:
+   - **The path matters.** A retail TV answers a push to `/opt/usr/apps/tmp` with a sync `FAIL`
+     ("You cannot push files to this path"); `sdk_tools` is accepted. The refusal arrives as a `WRTE`
+     where an `OKAY` was expected, so every packet's acknowledgement has to be checked.
+   - **The packet size is what we announce.** The TV takes no packet bigger than the `maxdata` of our
+     own CNXN (`MAX_PAYLOAD`). With 4096 it refuses anything above 4088 data bytes (1 MB in 5.5 s,
+     ~47 s for a 9 MB package); with 262144 it takes 32 KB messages (1 MB in 1.0 s). A 64 KB message
+     and pipelining several packets before reading the acks both failed, so the chunk stays at
+     32 KB (`SYNC_DATA_MAX`), one acknowledgement each. The TV serves one session at a time, so
+     nothing else (the apps-page refresh) may connect during the push.
+   Success is the Tizen
    CLI's own test: a line with `install completed`. This is what `tizen install` does for a TV
    (`tizen-new-cli.jar`: `SecureCmdVer1_0`, `InstallCLICommand`) — it is only that CLI's carrier,
    `sdb.exe`, that is left out. A TV answer containing "fail" is returned as it is
@@ -771,6 +783,30 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   the `assets/app-icons/` it fed are gone. A new app gets its icon by adding its artwork to
   `brand-icons/` and a pattern to `app-brand-icons.ts`. Nothing is written to the device — an installed APK's launcher banner is baked into
   the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
+
+#### Info Page (Samsung)
+
+Same cards as Android TV (`tizen-info.component.*`, the stylesheet is Android's): Device Name, **Model**
+and **Tizen Version** (highlighted), IP Address, DUID. *Copy Info* copies only `Model:` and
+`Tizen Version:`. `tizen_get_device_info` reads everything from the TV, none of it from a table, so a
+firmware update that changes the version shows up by itself. Checked on a 2026 TV
+(UE43M70HAUXSQ, `26_X22U_UHD`) on 2026-12-02:
+
+| Value | Source |
+|---|---|
+| Model, model code (year), name, resolution, country, network, developer mode | `http://<ip>:8001/api/v2/` (`samsung_device_info`; unreachable while the TV is in standby) |
+| **Tizen version** (`platform_version:10.0`), `profile_name`, `sdbd_version`, cpu | the SDB **`capability:` service** (`sdb_capabilities`) — OPEN `capability:`, read `key:value` lines. This is what `sdb capability` prints. The CNXN banner does **not** carry it: it is only `device::<model>::0` |
+| DUID | `0 getduid` (`read_duid`) |
+
+When a TV gives no `platform_version`, the version falls back to the model year's table (`os_for`), and
+past its last year to `Tizen (<year> model)` rather than an invented number.
+
+**Firmware version cannot be read from this TV.** `:8001/api/v2/` says `firmwareVersion: Unknown`
+(common to many models), `capability:` has no firmware, UPnP `:9197` is closed, and the restricted
+shell answers nothing to `0 help`, `version`, `getversion`, `firmware`, `getfirmware`, `vd_version`,
+`vd_info`, `info`. Samsung's own route is `webapis.productinfo.getFirmware()`, which runs only inside an
+app on the TV. Each probe above is one short SDB connection; the TV serves one session at a time, so
+close them straight away.
 
 #### Scan Devices (Manage Devices)
 
@@ -1201,6 +1237,14 @@ sudo apt-get install -y build-essential pkg-config cmake perl file libssl-dev li
 
 ---
 
+## Progress Dialog
+
+Install flows (Samsung, Android TV, Android Phone) show **one title and one bar**, no step list and no
+timings: `dialog.update('Installing on the TV', percent)`. Samsung's percent is a time model, not a
+stage count (`tizen_install_signed`): preparing ~7 s, the push is the package size over the speed
+measured while sending (assumed 1.5 MB/s at first), the TV's own install ~4 s. The step list below
+still exists for flows that want it.
+
 ## Progress Dialog Step List
 
 `src/app/shared/components/progress-dialog/progress-dialog.component.ts`
@@ -1239,7 +1283,6 @@ smooth transitions.
 
 | Priority | Item | Notes |
 |----------|------|-------|
-| Now | Fix Samsung Tizen Info tab | Branch: `fix-samsung-info`; reads `/etc/info.ini` via `tizen_get_device_info` — check the fields returned vs displayed, the `TizenInfoEntry` parsing, and the UI mapping |
 | Now | One-click ADB setup (Android) | Check adb, **Install ADB** button, add to PATH; likely fixes Android on Windows (bundle lacks `AdbWinApi.dll`) — plan in `docs/superpowers/specs/2026-11-05-adb-setup-design.md` |
 | Now | VIDAA logs / Inspect | Ask VIDAA via the PEM to open DevTools (9226) — [questions](#vidaa-hisense--implementation-plan) |
 | Soon | LG WebOS into `DeviceProviderFactory` | Wrap `RemoteLunaService` / `RemoteCommandService` in `WebOSProvider` |

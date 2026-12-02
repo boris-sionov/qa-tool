@@ -105,7 +105,22 @@ async fn describe(d: &LanDevice, lg: &HashMap<Ipv4Addr, LgInfo>) -> (Option<Stri
     (None, None, None)
 }
 
-fn samsung_year(model: &str) -> Option<u16> {
+/// What a Samsung TV says about itself at `:8001/api/v2/` (no pairing, no Developer mode): the
+/// `device` object — name, `modelName`, `model` (`24_NKL_UHD_T09`), `firmwareVersion`, `resolution`,
+/// `countryCode`, `networkType`, `developerMode`, … `None` when the port does not answer (a TV in
+/// standby, or one that has closed it).
+pub(crate) async fn samsung_device_info(ip: &str) -> Option<serde_json::Value> {
+    let info = get_json(&format!("http://{ip}:8001/api/v2/")).await?;
+    let device = info.get("device")?.clone();
+    device.is_object().then_some(device)
+}
+
+/// Samsung HTML-escapes the name it reports: `55&quot; Crystal UHD`.
+pub(crate) fn unescape_samsung(text: &str) -> String {
+    text.replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+pub(crate) fn samsung_year(model: &str) -> Option<u16> {
     let (prefix, _) = model.split_once('_')?;
     prefix.parse::<u16>().ok().filter(|y| (15..=40).contains(y)).map(|y| 2000 + y)
 }
@@ -149,7 +164,7 @@ fn lg_year(model: &str) -> Option<u16> {
 }
 
 /// Tizen and webOS version that shipped on a model year's TVs.
-fn os_for(platform: &str, year: u16) -> Option<String> {
+pub(crate) fn os_for(platform: &str, year: u16) -> Option<String> {
     match (platform, year) {
         ("tizen", 2019) => Some("Tizen 5.0".into()),
         ("tizen", 2020) => Some("Tizen 5.5".into()),

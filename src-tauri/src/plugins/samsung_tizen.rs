@@ -363,7 +363,11 @@ const CMD_OKAY: u32 = 0x59414b4f;
 const CMD_WRTE: u32 = 0x45545257;
 const CMD_CLSE: u32 = 0x45534c43;
 const ADB_VERSION: u32 = 0x01000000;
-const MAX_PAYLOAD: u32 = 4096;
+/// The largest packet we say we accept. The TV sends us no more than this, and takes no more than
+/// this from us in return: announcing 4096 made it refuse anything bigger, so the package went in
+/// 4 KB pieces, one acknowledgement each (47 s for 9 MB). With 262144 it takes 32 KB pieces
+/// (~1 MB/s, measured on a real TV 2026-12-01).
+const MAX_PAYLOAD: u32 = 256 * 1024;
 
 fn adb_crc32(data: &[u8]) -> u32 {
     data.iter().fold(0u32, |acc, &b| acc.wrapping_add(b as u32))
@@ -403,6 +407,67 @@ fn adb_read_msg(stream: &mut TcpStream) -> std::io::Result<(u32, u32, u32, Vec<u
 
 /// Open a fresh TCP connection to the TV and perform the ADB CNXN handshake.
 fn sdb_connect(addr: &str) -> Result<TcpStream, Error> {
+    sdb_connect_with_limit(addr).map(|(stream, _)| stream)
+}
+
+/// Like `sdb_connect`, and also returns the largest packet the TV says it accepts (the `maxdata`
+/// of its CNXN answer — 262,044 bytes on the TV checked on 2026-12-01).
+fn sdb_connect_with_limit(addr: &str) -> Result<(TcpStream, u32), Error> {
+    sdb_connect_full(addr).map(|(stream, max, _)| (stream, max))
+}
+
+/// The TV's CNXN answer carries a banner of `key=value;` capabilities (`profile_name`,
+/// `platform_version`, `sdbd_version`, …). Returns the pairs it holds.
+fn parse_banner(banner: &str) -> std::collections::HashMap<String, String> {
+    let body = banner.split_once("::").map(|(_, rest)| rest).unwrap_or(banner);
+    body.trim_matches('\0')
+        .split(';')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('\0').to_owned()))
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
+}
+
+/// `key:value` lines of the TV's `capability:` service — what `sdb capability` prints
+/// (`platform_version:10.0`, `profile_name:tv`, `sdbd_version:2.2.31`, …).
+fn parse_capabilities(text: &str) -> std::collections::HashMap<String, String> {
+    text.lines()
+        .filter_map(|line| line.split_once(':'))
+        // The first line of the answer starts with a stray byte (`?secure_protocol`): keys begin at the
+        // first letter.
+        .map(|(k, v)| (k.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).trim().to_owned(), v.trim().to_owned()))
+        .filter(|(k, _)| !k.is_empty() && !k.contains(' '))
+        .collect()
+}
+
+/// Asks the TV what `sdb capability` asks: opens its `capability:` service and reads the answer.
+/// This is where the Tizen version lives (`platform_version`); the CNXN banner only names the model.
+/// Read-only, one short connection (the TV serves one session at a time), closed on return.
+fn sdb_capabilities(addr: &str) -> Result<std::collections::HashMap<String, String>, Error> {
+    let mut stream = sdb_connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    adb_write_msg(&mut stream, CMD_OPEN, 1, 0, b"capability:\0")
+        .map_err(|e| Error::new(format!("capability OPEN failed: {e}")))?;
+    let (cmd, remote_id, _, _) = adb_read_msg(&mut stream)
+        .map_err(|e| Error::new(format!("capability answer: {e}")))?;
+    if cmd != CMD_OKAY {
+        return Err(Error::new("The TV does not offer its capabilities"));
+    }
+    let mut text = Vec::new();
+    // The answer is a few hundred bytes; a bounded loop keeps a TV that never closes from hanging us.
+    for _ in 0..16 {
+        match adb_read_msg(&mut stream) {
+            Ok((CMD_WRTE, _, _, payload)) => {
+                text.extend_from_slice(&payload);
+                let _ = adb_write_msg(&mut stream, CMD_OKAY, 1, remote_id, &[]);
+            }
+            _ => break,
+        }
+    }
+    Ok(parse_capabilities(&String::from_utf8_lossy(&text)))
+}
+
+fn sdb_connect_full(addr: &str) -> Result<(TcpStream, u32, String), Error> {
     let addr: SocketAddr = addr.parse()
         .map_err(|e| Error::new(format!("Invalid Samsung TV address: {e}")))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
@@ -416,13 +481,13 @@ fn sdb_connect(addr: &str) -> Result<TcpStream, Error> {
         .map_err(|e| Error::new(format!("Failed to send CNXN: {e}")))?;
 
     // Expect CNXN back
-    let (cmd, _, _, _) = adb_read_msg(&mut stream)
+    let (cmd, _, peer_max, banner) = adb_read_msg(&mut stream)
         .map_err(|e| Error::new(format!("Failed to read CNXN response: {e}")))?;
     if cmd != CMD_CNXN {
         return Err(Error::new(format!("Expected CNXN, got 0x{cmd:08X}")));
     }
 
-    Ok(stream)
+    Ok((stream, peer_max, String::from_utf8_lossy(&banner).into_owned()))
 }
 
 /// Run a shell command on the TV and return all output.
@@ -467,15 +532,96 @@ fn tizen_run_daemon_command(serial: &str, command: &str) -> Result<String, Error
     tizen_run_shell(serial, command)
 }
 
+/// The biggest sync `DATA` chunk ADB's sync protocol allows.
+/// Kept at 32 KB (message included): that size is the one measured to work on a real TV.
+const SYNC_DATA_MAX: usize = 32 * 1024 - 8;
+
+/// How much file data one sync `DATA` message carries, given the largest packet the TV accepts: the
+/// whole message (8 bytes of header plus the data) has to fit in one packet.
+fn sync_chunk(peer_max: u32) -> usize {
+    (peer_max as usize).saturating_sub(8).clamp(1024, SYNC_DATA_MAX)
+}
+
+/// The message in a sync `FAIL` reply (`FAIL`, a 4-byte length, the text).
+fn sync_failure(payload: &[u8]) -> Error {
+    let text = payload.get(8..).map(|t| String::from_utf8_lossy(t).trim().to_owned()).unwrap_or_default();
+    Error::new(format!("The TV refused the package: {}", if text.is_empty() { "no reason given".to_owned() } else { text }))
+}
+
+/// Waits for the TV's acknowledgement (`OKAY`) of one packet. Anything else means the TV has
+/// stopped the transfer, and silence is an error too — the old code ignored both, so a TV that
+/// stopped answering turned a few seconds of work into hours of waiting out read timeouts.
+fn wait_for_ack(stream: &mut TcpStream, local_id: u32, remote_id: u32) -> Result<(), Error> {
+    let (cmd, _, _, payload) = adb_read_msg(stream)
+        .map_err(|e| Error::new(format!("The TV stopped answering while the package was being sent: {e}")))?;
+    match cmd {
+        CMD_OKAY => Ok(()),
+        CMD_WRTE => {
+            let _ = adb_write_msg(stream, CMD_OKAY, local_id, remote_id, &[]);
+            Err(if payload.starts_with(b"FAIL") {
+                sync_failure(&payload)
+            } else {
+                Error::new("The TV answered in the middle of the transfer and the answer was not an acknowledgement")
+            })
+        }
+        CMD_CLSE => Err(Error::new("The TV closed the connection while the package was being sent")),
+        other => Err(Error::new(format!("Unexpected answer from the TV during the transfer (0x{other:08X})"))),
+    }
+}
+
+/// Sends `data` as WRTE packets of at most `peer_max` bytes, waiting for each one's acknowledgement.
+fn send_stream_bytes(
+    stream: &mut TcpStream,
+    local_id: u32,
+    remote_id: u32,
+    peer_max: usize,
+    data: &[u8],
+) -> Result<(), Error> {
+    for piece in data.chunks(peer_max.max(1)) {
+        adb_write_msg(stream, CMD_WRTE, local_id, remote_id, piece)
+            .map_err(|e| Error::new(format!("Could not send data to the TV: {e}")))?;
+        wait_for_ack(stream, local_id, remote_id)?;
+    }
+    Ok(())
+}
+
 /// Push a local file to the TV using ADB sync protocol over the SDB connection.
-/// The sync byte-stream is fragmented into ≤4096 byte WRTE packets as required by the protocol.
 fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<(), Error> {
+    tizen_push_file_with_progress(serial, local_path, remote_path, &mut |_, _| {})
+}
+
+/// Pushes a file, calling `progress(bytes sent, bytes in all)` after every chunk.
+///
+/// Packets are as big as the TV accepts: its CNXN answer names the limit (262,044 bytes on the TV
+/// checked on 2026-12-01), and the old code sent 4,096 regardless — about 2,200 packets for a 9 MB
+/// package, each waiting for the TV's acknowledgement across a Wi-Fi with a ping of 10–270 ms, which
+/// took minutes where the Tizen CLI's sdb takes 13 seconds for the same package.
+fn tizen_push_file_with_progress(
+    serial: &str,
+    local_path: &str,
+    remote_path: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), Error> {
+    push_file(serial, local_path, remote_path, progress, None)
+}
+
+/// The push itself. chunk_override replaces the chunk size worked out from the TV's limit; only the
+/// live speed test uses it, to find what a real TV accepts.
+fn push_file(
+    serial: &str,
+    local_path: &str,
+    remote_path: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    chunk_override: Option<usize>,
+) -> Result<(), Error> {
     use std::io::Read as _;
-    const FRAG: usize = MAX_PAYLOAD as usize; // 4096 — max WRTE payload
-    const DATA_CHUNK: usize = 32768;           // sync DATA payload size
 
     let addr = sdb_serial(serial);
-    let mut stream = sdb_connect(&addr)?;
+    let (mut stream, peer_max) = sdb_connect_with_limit(&addr)?;
+    // Never above what the TV said it takes; a TV that names nothing sensible gets the old 4 KB.
+    let peer_max = (peer_max as usize).max(4096);
+    let chunk = chunk_override.unwrap_or_else(|| sync_chunk(peer_max as u32));
+    let started = Instant::now();
 
     // Open sync: service
     adb_write_msg(&mut stream, CMD_OPEN, 1, 0, b"sync:\0")
@@ -486,32 +632,22 @@ fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<
         return Err(Error::new("sync service rejected".to_owned()));
     }
 
-    /// Send raw bytes as WRTE packets, fragmenting to FRAG-sized pieces.
-    /// Reads one OKAY ack per WRTE sent.
-    fn send_bytes(stream: &mut TcpStream, local_id: u32, remote_id: u32, data: &[u8]) -> std::io::Result<()> {
-        let mut offset = 0;
-        while offset < data.len() {
-            let end = (offset + FRAG).min(data.len());
-            adb_write_msg(stream, CMD_WRTE, local_id, remote_id, &data[offset..end])?;
-            let _ = adb_read_msg(stream); // consume OKAY ack
-            offset = end;
-        }
-        Ok(())
-    }
-
     // SEND,<remote_path>,<mode>
     let send_arg = format!("{remote_path},33188"); // 33188 = 0o100644
     let mut send_hdr = Vec::with_capacity(8 + send_arg.len());
     send_hdr.extend_from_slice(b"SEND");
     send_hdr.extend_from_slice(&(send_arg.len() as u32).to_le_bytes());
     send_hdr.extend_from_slice(send_arg.as_bytes());
-    send_bytes(&mut stream, 1, remote_id, &send_hdr)
-        .map_err(|e| Error::new(format!("sync SEND failed: {e}")))?;
+    send_stream_bytes(&mut stream, 1, remote_id, peer_max, &send_hdr)?;
 
-    // Stream file in DATA chunks
+    // Stream the file in DATA chunks, one packet each.
     let mut file = std::fs::File::open(local_path)
         .map_err(|e| Error::new(format!("Cannot open {local_path}: {e}")))?;
-    let mut raw = vec![0u8; DATA_CHUNK];
+    let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut raw = vec![0u8; chunk];
+    let mut sent = 0u64;
+    let mut packets = 0u32;
+    progress(0, total);
     loop {
         let n = file.read(&mut raw)
             .map_err(|e| Error::new(format!("File read error: {e}")))?;
@@ -520,8 +656,10 @@ fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<
         data_pkt.extend_from_slice(b"DATA");
         data_pkt.extend_from_slice(&(n as u32).to_le_bytes());
         data_pkt.extend_from_slice(&raw[..n]);
-        send_bytes(&mut stream, 1, remote_id, &data_pkt)
-            .map_err(|e| Error::new(format!("DATA send failed: {e}")))?;
+        send_stream_bytes(&mut stream, 1, remote_id, peer_max, &data_pkt)?;
+        sent += n as u64;
+        packets += 1;
+        progress(sent, total);
     }
 
     // DONE + timestamp
@@ -532,14 +670,36 @@ fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<
     let mut done_pkt = [0u8; 8];
     done_pkt[0..4].copy_from_slice(b"DONE");
     done_pkt[4..8].copy_from_slice(&ts.to_le_bytes());
-    send_bytes(&mut stream, 1, remote_id, &done_pkt)
+    adb_write_msg(&mut stream, CMD_WRTE, 1, remote_id, &done_pkt)
         .map_err(|e| Error::new(format!("sync DONE failed: {e}")))?;
 
-    // Read final OKAY/FAIL from the TV
-    let _ = adb_read_msg(&mut stream);
+    // The TV acknowledges the packet (OKAY) and answers the sync request in a WRTE of its own:
+    // `OKAY` when the file is written, `FAIL` + a reason when it is not. A TV that never sends the
+    // answer is not treated as a failure (the old code never looked); a `FAIL` is.
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    for _ in 0..4 {
+        match adb_read_msg(&mut stream) {
+            Ok((CMD_OKAY, ..)) => {}
+            Ok((CMD_WRTE, _, _, payload)) => {
+                let _ = adb_write_msg(&mut stream, CMD_OKAY, 1, remote_id, &[]);
+                if payload.starts_with(b"FAIL") {
+                    return Err(sync_failure(&payload));
+                }
+                break;
+            }
+            Ok((CMD_CLSE, ..)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = adb_write_msg(&mut stream, CMD_CLSE, 1, remote_id, &[]);
+
+    let secs = started.elapsed().as_secs_f64().max(0.001);
+    log::info!(
+        "[Tizen] pushed {total} bytes to {remote_path} in {secs:.1} s ({:.0} KB/s) — {packets} data packets of up to {chunk} bytes (the TV accepts {peer_max})",
+        total as f64 / 1024.0 / secs
+    );
     Ok(())
 }
-
 /// Run a shell command with a timeout — used for debug port detection.
 fn tizen_run_shell_for(serial: &str, command: &str, timeout: Duration) -> Result<String, Error> {
     let addr = sdb_serial(serial);
@@ -719,34 +879,128 @@ pub(crate) async fn tizen_get_prop(serial: String, prop: String) -> Result<Strin
 
 #[tauri::command]
 pub(crate) async fn tizen_get_device_info(serial: String) -> Result<serde_json::Value, Error> {
-    let ini = tizen_run_shell(&serial, "0 cat /etc/info.ini").unwrap_or_default();
-    let mut model = String::new();
-    let mut manufacturer = String::new();
-    let mut fw_version = String::new();
-    let mut manufacturer = String::new();
-    let mut fw_version = String::new();
-    for line in ini.lines() {
-        let line = line.trim();
-        let lower = line.to_lowercase();
-        if lower.starts_with("model_name=") {
-            model = line[11..].trim().to_owned();
-        } else if lower.starts_with("manufacturer=") {
-            manufacturer = line[13..].trim().to_owned();
-        } else if lower.starts_with("sw_version=") {
-            fw_version = line[11..].trim().to_owned();
-        }
-    }
+    use super::net_scan::{os_for, samsung_device_info, samsung_year, unescape_samsung};
 
-    if manufacturer.is_empty() {
-        manufacturer = "Samsung".to_owned();
+    // What a TV tells about itself without Developer mode or a pairing prompt, from three places —
+    // each may be missing, none is required:
+    //  - `:8001/api/v2/`: name, model, firmware, resolution, country, network, developer mode;
+    //  - the capability banner of its SDB handshake: `profile_name`, `platform_version`, …;
+    //  - its DUID (`0 getduid`).
+    // (The old source, `0 cat /etc/info.ini`, needs `cat`, which a retail TV's restricted shell
+    // does not have, so it stays only as a last resort.)
+    let ip = sdb_serial(&serial).split(':').next().unwrap_or_default().to_owned();
+    let (banner, duid, ini) = {
+        let s = serial.clone();
+        tokio::task::spawn_blocking(move || {
+            let banner = sdb_capabilities(&sdb_serial(&s)).unwrap_or_default();
+            // The TV serves one session at a time: let it release the handshake's before the next.
+            std::thread::sleep(Duration::from_millis(400));
+            let duid = read_duid(&s).ok();
+            let ini = tizen_run_shell(&s, "0 cat /etc/info.ini").unwrap_or_default();
+            (banner, duid, ini)
+        })
+        .await
+        .map_err(|e| Error::new(format!("info task: {e}")))?
+    };
+    let rest = samsung_device_info(&ip).await;
+    let text = |key: &str| -> String {
+        rest.as_ref()
+            .and_then(|d| d.get(key))
+            .map(|v| match v {
+                serde_json::Value::String(s) => unescape_samsung(s),
+                other => other.to_string(),
+            })
+            .unwrap_or_default()
+    };
+    let ini_value = |key: &str| -> String {
+        ini.lines()
+            .find_map(|l| l.trim().to_lowercase().starts_with(&format!("{key}=")).then(|| l.trim()[key.len() + 1..].trim().to_owned()))
+            .unwrap_or_default()
+    };
+
+    let model_code = text("model");
+    let year = samsung_year(&model_code);
+    let mut model = text("modelName");
+    if model.is_empty() {
+        model = ini_value("model_name");
     }
-    let os_version = fw_version;
+    // The Tizen version: the TV's own `platform_version` when its banner has one, otherwise the one
+    // that shipped on that model year.
+    let tizen = banner
+        .get("platform_version")
+        .filter(|v| !v.is_empty())
+        .map(|v| format!("Tizen {v}"))
+        .or_else(|| year.and_then(|y| os_for("tizen", y)))
+        // A model year newer than the table (a 2026 TV reports `26_X22U_UHD`) has no known version yet:
+        // say what is known rather than leave the field empty or guess a number.
+        .or_else(|| year.map(|y| format!("Tizen ({y} model)")))
+        .unwrap_or_default();
+    let mut firmware = text("firmwareVersion");
+    if firmware.is_empty() {
+        firmware = ini_value("sw_version");
+    }
+    let manufacturer = Some(ini_value("manufacturer")).filter(|m| !m.is_empty()).unwrap_or_else(|| "Samsung".to_owned());
+    let year_text = year.map(|y| y.to_string()).unwrap_or_default();
+    let developer_mode = match text("developerMode").trim_matches('"') {
+        "1" | "true" => "On".to_owned(),
+        "0" | "false" => "Off".to_owned(),
+        _ => String::new(),
+    };
 
     Ok(serde_json::json!({
         "model": model,
         "manufacturer": manufacturer,
-        "osVersion": os_version
+        "osVersion": tizen,
+        "name": text("name"),
+        "modelCode": model_code,
+        "year": year_text,
+        "firmware": firmware,
+        "resolution": text("resolution"),
+        "country": text("countryCode"),
+        "network": text("networkType"),
+        "developerMode": developer_mode,
+        "duid": duid.unwrap_or_default(),
+        "sdbProfile": banner.get("profile_name").cloned().unwrap_or_default(),
+        "sdbdVersion": banner.get("sdbd_version").cloned().unwrap_or_default(),
     }))
+}
+
+#[cfg(test)]
+mod device_info_tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_are_read_from_the_tvs_own_answer() {
+        // Read from a real TV (UE43M70HAUXSQ) on 2026-12-02.
+        let answer = "\u{3f}secure_protocol:enabled\nprofile_name:tv\nvendor_name:Samsung\nplatform_version:10.0\nproduct_version:4.0\nsdbd_version:2.2.31\nsdk_toolpath:/home/owner/share/tmp/sdk_tools\n";
+        let caps = parse_capabilities(answer);
+        assert_eq!(caps.get("platform_version").map(String::as_str), Some("10.0"));
+        assert_eq!(caps.get("profile_name").map(String::as_str), Some("tv"));
+        assert_eq!(caps.get("sdbd_version").map(String::as_str), Some("2.2.31"));
+        assert_eq!(caps.get("secure_protocol").map(String::as_str), Some("enabled"));
+        assert_eq!(caps.get("sdk_toolpath").map(String::as_str), Some("/home/owner/share/tmp/sdk_tools"));
+        assert!(parse_capabilities("").is_empty());
+    }
+
+    #[test]
+    fn banner_pairs_are_read_from_the_cnxn_answer() {
+        let banner = "device::profile_name=tv;vendor_name=Samsung;platform_version=6.5;sdbd_version=4.2.25;\0";
+        let caps = parse_banner(banner);
+        assert_eq!(caps.get("profile_name").map(String::as_str), Some("tv"));
+        assert_eq!(caps.get("platform_version").map(String::as_str), Some("6.5"));
+        assert_eq!(caps.get("sdbd_version").map(String::as_str), Some("4.2.25"));
+        assert!(parse_banner("").is_empty());
+        assert!(parse_banner("device::").is_empty());
+    }
+
+    #[test]
+    fn model_year_and_tizen_come_from_the_model_code() {
+        use super::super::net_scan::{os_for, samsung_year};
+        let year = samsung_year("24_NKL_UHD_T09");
+        assert_eq!(year, Some(2024));
+        assert_eq!(os_for("tizen", 2024).as_deref(), Some("Tizen 8.0"));
+        assert_eq!(samsung_year("garbage"), None);
+    }
 }
 
 #[tauri::command]
@@ -1097,7 +1351,18 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     // another program has it (Device Manager, TizenBrew, an sdb server) every other socket to port
     // 26101 is reset by peer. Reading the DUID before connecting means a certificate that cannot
     // work fails the install before it spends time signing.
-    emit!("certificate", "Matching certificate to TV…", 10);
+    // The bar is a time estimate, not a count of stages: preparing (certificate, connect, repack, sign)
+    // took ~7 s on the PC checked on 2026-12-01, the push is the package size over the speed (the TV
+    // took ~1.5 MB/s; re-measured live once it is sending), and the TV's own install ~4 s.
+    const PREPARE_SECS: f64 = 7.0;
+    const FINISH_SECS: f64 = 4.0;
+    const ASSUMED_SPEED: f64 = 1_500_000.0;
+    let package_bytes = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(9_000_000) as f64;
+    let total_est = PREPARE_SECS + package_bytes / ASSUMED_SPEED + FINISH_SECS;
+    let at = move |secs: f64| (secs / total_est * 100.0).clamp(0.0, 99.0) as u8;
+    let eta = move |secs: f64| format!("About {} s left", (total_est - secs).max(1.0).round() as u64);
+
+    emit!("certificate", &eta(0.0), at(0.0));
     let profiles = parse_cert_profiles(&cert_profiles_path(&tizen_studio_path));
     let duid = {
         let s = serial.clone();
@@ -1107,7 +1372,8 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
             .and_then(Result::ok)
     };
     let (cert_profile, note) = pick_cert_profile(cert_profile, duid.as_deref(), &profiles)?;
-    emit!("certificate", &note, 22);
+    log::info!("tizen install: {note}");
+    emit!("certificate", &eta(2.0), at(2.0));
 
     // Step 4 — Reach the TV over SDB (retry up to 4 times, 1.5 s apart).
     //
@@ -1115,14 +1381,13 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     // this is a handshake with the TV, not `sdb connect`: Samsung's sdb.exe is unsigned, and Windows
     // Smart App Control blocks it on many PCs. Nothing here starts it, and no local sdb server holds
     // the TV's single session afterwards.
-    emit!("connecting", "Connecting to the TV…", 25);
+    emit!("connecting", &eta(2.0), at(2.0));
     const MAX_ATTEMPTS: u8 = 4;
     let mut last_err = String::new();
     let mut connected = false;
     for attempt in 1..=MAX_ATTEMPTS {
         if attempt > 1 {
-            let msg = format!("Connecting to the TV… (attempt {attempt}/{MAX_ATTEMPTS})");
-            emit!("connecting", &msg, 25);
+            emit!("connecting", &eta(2.0), at(2.0));
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
         let addr = sdb_serial(&serial);
@@ -1140,7 +1405,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
             "Could not connect to {serial}: {last_err}\nIf another program holds the TV (Device Manager, TizenBrew, another sdb), close it and try again."
         )));
     }
-    emit!("connected", "Connection established", 35);
+    emit!("connected", &eta(3.0), at(3.0));
 
     // Step 5 — Stage (repack, badge the icon) + Sign (building)
     let icon_png = match icon_png_base64.as_deref() {
@@ -1151,7 +1416,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
         ),
         None => None,
     };
-    emit!("building", "Checking package structure…", 42);
+    emit!("building", &eta(4.0), at(4.0));
     let entry = icon_entry.unwrap_or_else(|| "icon.png".to_owned());
     // The one line that says whether the UI actually handed over an environment icon. Without it
     // a badge that never got drawn and a badge that got drawn but not applied look identical.
@@ -1165,7 +1430,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     }).await.map_err(|e| Error::new(format!("stage task: {e}")))??;
 
     let work_str = work_path.to_string_lossy().into_owned();
-    emit!("building", "Signing package…", 55);
+    emit!("building", &eta(5.0), at(5.0));
 
     let sign_result = tokio::task::spawn_blocking({
         let wp = work_str.clone();
@@ -1188,7 +1453,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     drop(sign_ok);
 
     // Step 6 — Install on the TV, without sdb.exe: what `tizen install` does for a TV, done here.
-    emit!("installing", "Installing on device…", 68);
+    emit!("installing", &eta(PREPARE_SECS), at(PREPARE_SECS));
     let app_id = wgt_application_id(&work_str).or_else(|_| extract_tizen_app_id(&work_str));
     let file_name = std::path::Path::new(&file_path)
         .file_name()
@@ -1198,7 +1463,28 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
         Ok(app_id) => tokio::task::spawn_blocking({
             let wp = work_str.clone();
             let s = serial.clone();
-            move || install_on_tv(&s, &wp, &file_name, &app_id)
+            let channel = on_progress.clone();
+            move || {
+                // While sending, the speed is the one measured so far, so the time left follows the
+                // real connection to this TV, not the assumed one.
+                let started = Instant::now();
+                let mut last = Instant::now() - Duration::from_secs(1);
+                install_on_tv(&s, &wp, &file_name, &app_id, &mut |sent, total| {
+                    if sent != total && last.elapsed() < Duration::from_millis(300) {
+                        return;
+                    }
+                    last = Instant::now();
+                    let spent = started.elapsed().as_secs_f64();
+                    let speed = if sent > 0 && spent > 0.5 { sent as f64 / spent } else { ASSUMED_SPEED };
+                    let left = total.saturating_sub(sent) as f64 / speed + FINISH_SECS;
+                    let done = PREPARE_SECS + spent;
+                    let _ = channel.send(InstallProgress {
+                        step: "installing".to_owned(),
+                        message: format!("About {} s left", left.max(1.0).round() as u64),
+                        percent: (done / (done + left) * 100.0).clamp(0.0, 99.0) as u8,
+                    });
+                })
+            }
         })
         .await
         .map_err(|e| Error::new(format!("install task: {e}")))
@@ -1225,6 +1511,10 @@ fn wgt_application_id(file_path: &str) -> Result<String, Error> {
         .ok_or_else(|| Error::new("config.xml has no <tizen:application id>"))
 }
 
+/// How long the TV may stay silent while it installs. The default shell read gives up after 15 s, and a
+/// slow install would then have been taken for "unknown command" and tried again with the other one.
+const INSTALL_ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Installs a signed WGT on a Samsung TV the way `tizen install -s <tv>` does, over QA Tool's own SDB
 /// connection instead of through Samsung's `sdb.exe` (unsigned, so Windows Smart App Control blocks it
 /// on many PCs, and with it every signed install).
@@ -1233,7 +1523,13 @@ fn wgt_application_id(file_path: &str) -> Result<String, Error> {
 /// TV: it pushes the package to `/opt/usr/apps/tmp/`, then runs `0 vd_appinstall <app id> <path>`
 /// (newer firmware: `0 appinstall …`) in the TV's shell, and calls it a success when the TV's answer
 /// has a line with "install completed". This does the same, with the same success test.
-fn install_on_tv(serial: &str, wgt_path: &str, file_name: &str, app_id: &str) -> Result<String, Error> {
+fn install_on_tv(
+    serial: &str,
+    wgt_path: &str,
+    file_name: &str,
+    app_id: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, Error> {
     // A TV that answers with a failure has given a real answer — the reason (an unsigned package, a
     // certificate that does not cover this TV: `install failed[118, -12]`) is returned as it is. Only
     // silence, or a TV that closes the shell on a command it does not know, moves on to the next one.
@@ -1255,18 +1551,19 @@ fn install_on_tv(serial: &str, wgt_path: &str, file_name: &str, app_id: &str) ->
     }
     let mut answers = Vec::new();
 
-    // 1. `vd_appinstall <app id> <path>`, the package in /opt/usr/apps/tmp.
-    let remote_path = format!("/opt/usr/apps/tmp/{file_name}");
-    tizen_push_file(serial, wgt_path, &remote_path)?;
-    let answer = tizen_run_shell(serial, &format!("0 vd_appinstall {app_id} {remote_path}"));
+    // The package goes to the CLI's work folder on the TV. A retail TV refuses a push anywhere else
+    // (`/opt/usr/apps/tmp`: "You cannot push files to this path", checked 2026-12-01).
+    let remote_path = format!("/home/owner/share/tmp/sdk_tools/{file_name}");
+    tizen_push_file_with_progress(serial, wgt_path, &remote_path, progress)?;
+
+    // 1. `vd_appinstall <app id> <path>`.
+    let answer = tizen_run_shell_for(serial, &format!("0 vd_appinstall {app_id} {remote_path}"), INSTALL_ANSWER_TIMEOUT);
     if let Some(done) = judge("vd_appinstall", answer, &mut answers) {
         return done;
     }
 
-    // 2. Newer firmware: `appinstall <app id> <file>`, the file named relative to the CLI's work folder
-    //    on the TV (the TV prints `path is /home/owner/share/tmp/sdk_tools/<file>`).
-    tizen_push_file(serial, wgt_path, &format!("/opt/usr/home/owner/share/tmp/sdk_tools/{file_name}"))?;
-    let answer = tizen_run_shell(serial, &format!("0 appinstall {app_id} {file_name}"));
+    // 2. Newer firmware: `appinstall <app id> <file>`, the file named relative to that folder.
+    let answer = tizen_run_shell_for(serial, &format!("0 appinstall {app_id} {file_name}"), INSTALL_ANSWER_TIMEOUT);
     if let Some(done) = judge("appinstall", answer, &mut answers) {
         return done;
     }
@@ -1282,6 +1579,138 @@ fn tv_install_succeeded(output: &str) -> bool {
 #[cfg(test)]
 mod tv_install_tests {
     use super::*;
+
+    /// A stand-in for a TV's SDB daemon on localhost: answers the handshake with `max` as the largest
+    /// packet it accepts, opens `sync:`, acknowledges every packet, rebuilds the file from the sync
+    /// messages, and answers `DONE` the way the real one does. Returns the file and the packet count.
+    fn fake_tv(max: u32, fail_with: Option<&'static str>) -> (String, std::thread::JoinHandle<(Vec<u8>, usize)>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let (cmd, ..) = adb_read_msg(&mut s).unwrap();
+            assert_eq!(cmd, CMD_CNXN);
+            adb_write_msg(&mut s, CMD_CNXN, ADB_VERSION, max, b"device::\0").unwrap();
+            let (cmd, local, _, _) = adb_read_msg(&mut s).unwrap();
+            assert_eq!(cmd, CMD_OPEN);
+            adb_write_msg(&mut s, CMD_OKAY, 77, local, &[]).unwrap();
+            let (mut pending, mut file, mut packets) = (Vec::<u8>::new(), Vec::<u8>::new(), 0usize);
+            'tv: loop {
+                let Ok((cmd, from, _, payload)) = adb_read_msg(&mut s) else { break };
+                if cmd != CMD_WRTE {
+                    continue;
+                }
+                packets += 1;
+                assert!(payload.len() <= max as usize, "a packet bigger than the TV accepts");
+                adb_write_msg(&mut s, CMD_OKAY, 77, from, &[]).unwrap();
+                pending.extend_from_slice(&payload);
+                while pending.len() >= 8 {
+                    let len = u32::from_le_bytes(pending[4..8].try_into().unwrap()) as usize;
+                    match &pending[0..4] {
+                        b"SEND" => {
+                            if pending.len() < 8 + len { break; }
+                            pending.drain(..8 + len);
+                        }
+                        b"DATA" => {
+                            if pending.len() < 8 + len { break; }
+                            file.extend_from_slice(&pending[8..8 + len]);
+                            pending.drain(..8 + len);
+                        }
+                        b"DONE" => {
+                            let reply: Vec<u8> = match fail_with {
+                                None => b"OKAY\0\0\0\0".to_vec(),
+                                Some(why) => [b"FAIL".as_slice(), &(why.len() as u32).to_le_bytes(), why.as_bytes()].concat(),
+                            };
+                            adb_write_msg(&mut s, CMD_WRTE, 77, from, &reply).unwrap();
+                            let _ = adb_read_msg(&mut s); // the client's acknowledgement
+                            break 'tv;
+                        }
+                        other => panic!("unknown sync message {other:?}"),
+                    }
+                }
+            }
+            (file, packets)
+        });
+        (addr, handle)
+    }
+
+    fn scratch_file(len: usize) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("qa-push-{}-{len}.bin", std::process::id()));
+        let data: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    /// Pushes a file to a real TV and prints how long it took — nothing is installed:
+    /// `QA_TV=192.168.50.55:26101 QA_FILE=C:\x.wgt cargo test -p qa-tool live_push_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_push_speed() {
+        let tv = std::env::var("QA_TV").expect("set QA_TV=<ip>:26101");
+        let file = std::env::var("QA_FILE").expect("set QA_FILE=<path of any file>");
+        // Which chunk sizes does this TV take? (QA_CHUNKS=4088,16384,32768,65536)
+        let sizes: Vec<usize> = std::env::var("QA_CHUNKS").unwrap_or_else(|_| "4088,16384,32768,65536".into())
+            .split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        for size in sizes {
+            let started = Instant::now();
+            let mut last = Instant::now();
+            let result = push_file(&tv, &file, "/opt/usr/apps/tmp/qa-speedtest.bin", &mut |sent, total| {
+                if last.elapsed() >= Duration::from_secs(2) || sent == total {
+                    last = Instant::now();
+                    println!("    {:>5.1} of {:.1} MB after {:.1} s", sent as f64 / 1048576.0, total as f64 / 1048576.0, started.elapsed().as_secs_f64());
+                }
+            }, Some(size));
+            match result {
+                Ok(()) => println!("CHUNK {size}: OK in {:.1} s", started.elapsed().as_secs_f64()),
+                Err(e) => println!("CHUNK {size}: FAILED after {:.1} s: {e}", started.elapsed().as_secs_f64()),
+            }
+            std::thread::sleep(Duration::from_secs(3)); // let the TV free its single session
+        }
+    }
+
+    #[test]
+    fn push_uses_the_packet_size_the_tv_allows() {
+        let path = scratch_file(2_000_000);
+        let (addr, tv) = fake_tv(262_044, None);
+        let mut seen = Vec::new();
+        tizen_push_file_with_progress(&addr, path.to_str().unwrap(), "/opt/usr/apps/tmp/x.wgt", &mut |sent, total| seen.push((sent, total)))
+            .unwrap();
+        let (file, packets) = tv.join().unwrap();
+        assert_eq!(file, std::fs::read(&path).unwrap(), "the TV got the same bytes");
+        // 2 MB in 32 KB chunks is 62 DATA packets, plus SEND and DONE — not the ~490 of 4 KB.
+        assert!(packets <= 70, "{packets} packets");
+        assert_eq!(seen.first(), Some(&(0, 2_000_000)));
+        assert_eq!(seen.last(), Some(&(2_000_000, 2_000_000)));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn push_still_works_with_a_tv_that_only_takes_small_packets() {
+        let path = scratch_file(100_000);
+        let (addr, tv) = fake_tv(4096, None);
+        tizen_push_file(&addr, path.to_str().unwrap(), "/opt/usr/apps/tmp/x.wgt").unwrap();
+        let (file, packets) = tv.join().unwrap();
+        assert_eq!(file, std::fs::read(&path).unwrap());
+        assert!(packets >= 24, "{packets} packets");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn push_reports_a_refusal_from_the_tv() {
+        let path = scratch_file(10_000);
+        let (addr, tv) = fake_tv(262_044, Some("No space left on device"));
+        let err = tizen_push_file(&addr, path.to_str().unwrap(), "/opt/usr/apps/tmp/x.wgt").unwrap_err();
+        let _ = tv.join();
+        assert!(err.to_string().contains("No space left on device"), "{err}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn chunk_size_follows_the_tv_and_stays_within_the_protocol() {
+        assert_eq!(sync_chunk(262_044), 32 * 1024 - 8);
+        assert_eq!(sync_chunk(4096), 4088);
+        assert_eq!(sync_chunk(100), 1024);
+    }
 
     #[test]
     fn success_is_the_line_the_tizen_cli_looks_for() {
