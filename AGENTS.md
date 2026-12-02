@@ -356,7 +356,9 @@ button), `md` (cards, dialog headers), `lg`; `center` puts it in the middle of t
 the page and never blocking a click; `caption` adds the word under it without taking over the window
 (for the middle of a dialog); `tone="inherit"` takes the text colour, for buttons. **The word is
 always "Loading"** — there is no label input; what is loading is clear from where the spinner is.
-`<app-loading-card>` is `lg` + `center`. Do not add another spinner. Standalone components must
+`<app-loading-card>` is `lg` + `center`. The light makes one lap in 1.5 s and is **not** slowed by
+`prefers-reduced-motion`: it used to run at 6 s there, and Windows reports "reduce" whenever animation
+effects are off (remote desktop, power saver, some VMs), so on those PCs every spinner looked stuck. Do not add another spinner. Standalone components must
 import `SpinnerComponent`; modules get it through `SharedModule`.
 
 ### Route Structure
