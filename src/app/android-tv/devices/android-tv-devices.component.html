@@ -15,6 +15,12 @@
         <i class="bi bi-wifi"></i>
         <span>Scan Devices</span>
       </button>
+      @if (devices.length > 0) {
+        <button class="add-device-btn danger" (click)="removeAll()">
+          <i class="bi bi-trash"></i>
+          <span>Delete All</span>
+        </button>
+      }
       <button class="add-device-btn" (click)="openAddWizard()">
         <i class="bi bi-plus-lg"></i>
         <span>Add New Device</span>

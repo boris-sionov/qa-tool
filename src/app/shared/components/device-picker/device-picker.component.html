@@ -9,7 +9,12 @@
         @if (kicker) { <div class="kicker">{{ kicker }}</div> }
         <h2>Choose a device</h2>
       </div>
-      <app-list-filter placeholder="Search name or IP" [(value)]="search"></app-list-filter>
+      <div class="head-tools">
+        <app-list-filter placeholder="Search name or IP" [(value)]="search"></app-list-filter>
+        @if (refresh.observed) {
+          <button type="button" class="reset-btn" (click)="refresh.emit()"><i class="bi bi-arrow-repeat"></i>Reset</button>
+        }
+      </div>
     </header>
 
     <div class="rows">

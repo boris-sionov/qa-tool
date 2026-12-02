@@ -10,6 +10,7 @@ permissions = [
   "allow-adb-force-stop",
   "allow-adb-is-foreground",
   "allow-adb-uninstall",
+  "allow-adb-screenshot",
   "allow-adb-install",
   "allow-adb-list-usb-devices",
   "allow-adb-list-packages-matching",

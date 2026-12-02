@@ -76,8 +76,9 @@ $border-color: rgba(91, 159, 245, 0.2);
   @include btn-base(44px);
   padding: 0 22px;
 
-  &:not(.scan) { @include btn-primary; }
+  &:not(.scan):not(.danger) { @include btn-primary; }
   &.scan { @include btn-secondary; }
+  &.danger { @include btn-danger; }
 }
 
 

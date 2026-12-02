@@ -24,6 +24,8 @@ export class DevicePickerComponent implements OnChanges {
     /** The page is still finding out which devices are connected: show a spinner instead of a list that would reorder. */
     @Input() loading = false;
     @Output() pick = new EventEmitter<string>();
+    /** Shows a Reset button that asks the page to look for connected devices again; no listener, no button. */
+    @Output() refresh = new EventEmitter<void>();
 
     search = '';
     private probed: Record<string, DeviceStatus> = {};

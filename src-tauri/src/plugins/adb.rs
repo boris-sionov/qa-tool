@@ -286,6 +286,19 @@ pub(crate) async fn adb_force_stop<R: Runtime>(app: AppHandle<R>, serial: String
     Ok(())
 }
 
+/// Saves what the TV is showing as a PNG at `path`: `screencap` on the TV, `adb pull`, then delete the
+/// temp file. Not `exec-out screencap -p`: the shell plugin's `output()` splits stdout on every CR/LF
+/// and rejoins it with `\n`, which corrupts binary data (the PNG header gains a byte). Protected
+/// video (DRM) comes out black: the TV blanks it.
+#[tauri::command]
+pub(crate) async fn adb_screenshot<R: Runtime>(app: AppHandle<R>, serial: String, path: String) -> Result<(), Error> {
+    const TMP: &str = "/data/local/tmp/qa-tool-screenshot.png";
+    run_adb(&app, &["-s", &serial, "shell", "screencap", "-p", TMP]).await?;
+    let pulled = run_adb(&app, &["-s", &serial, "pull", TMP, &path]).await;
+    let _ = run_adb(&app, &["-s", &serial, "shell", "rm", "-f", TMP]).await;
+    pulled.map(|_| ())
+}
+
 #[tauri::command]
 pub(crate) async fn adb_uninstall<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<(), Error> {
     run_adb(&app, &["-s", &serial, "uninstall", &package_id]).await?;

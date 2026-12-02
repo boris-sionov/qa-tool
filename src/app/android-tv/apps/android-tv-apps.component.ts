@@ -51,6 +51,18 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         ref.result.catch(noop);
     }
 
+    async screenshot(): Promise<void> {
+        if (!this.serial || !this.selected) return;
+        try {
+            const path = await this.adb.screenshot(this.serial, this.selected.name);
+            MessageDialogComponent.open(this.modalService, {title: 'Screenshot saved', message: path, positive: 'Close'});
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to take a screenshot', message: extractMessage(e, 'Failed to take a screenshot'), positive: 'Close',
+            });
+        }
+    }
+
     /** The icon to draw for an app, or `null` for the ATV placeholder. */
     iconPath(packageId: string): string | null {
         return this.iconPaths.get(packageId) ?? null;
@@ -92,8 +104,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
             if (conn.status === 'connected') this.loadPackages();
         }));
 
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+        this.loadDevices();
     }
 
     ngOnDestroy(): void {
@@ -103,6 +114,17 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     get serial(): string | null {
         const dev = this.state.selected$.value;
         return dev ? deviceSerial(dev) : null;
+    }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+    }
+
+    /** The picker's Reset: find the TVs adb holds, then redraw the list with what was saved. */
+    async reset(): Promise<void> {
+        await this.state.reset();
+        this.loadDevices();
     }
 
     /** A click on a row of the picker: open that TV. */

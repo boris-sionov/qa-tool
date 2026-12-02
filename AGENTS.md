@@ -669,6 +669,21 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   `brand-icons/` and a pattern to `app-brand-icons.ts`. Nothing is written to the device — an installed APK's launcher banner is baked into
   the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
 
+#### Screenshot, Delete All, Reset
+
+- **Screenshot** (Apps toolbar, beside Collect logs): `adb_screenshot` runs `screencap -p` into
+  `/data/local/tmp` on the TV, `adb pull`s it to Downloads (`<name>_screenshot_<time>.png`) and
+  deletes the temp file; a dialog shows the path. **Not `exec-out screencap -p`**: the shell
+  plugin's `output()` splits stdout on every CR/LF and rejoins it with `\n`, which corrupts binary
+  data — the PNG header gains a byte and Preview refuses the file. Protected video (DRM) is black.
+- **Delete All** (Manage page, only with saved TVs): confirms, disconnects every TV, then
+  `AdbStateService.removeAllDevices()` empties the list and clears the selection.
+- **Reset** (the device picker on Apps and Info; `<app-device-picker>`'s `refresh` output, the
+  button shows only when a page listens): `AdbStateService.reset()` saves the TVs adb holds over
+  the network that are not saved yet (`ip:port` serials in state `device` whose
+  `ro.build.characteristics` has `tv`, so a Wi-Fi phone stays out), then runs `scan()`. USB phones,
+  mDNS serials (`adb-…._adb-tls-connect._tcp`) and TVs waiting for Allow are not picked up.
+
 #### Scan Devices (Manage Devices)
 
 **Scan Devices** on the Android TV, Samsung and LG Manage pages finds TVs instead of typing an IP.

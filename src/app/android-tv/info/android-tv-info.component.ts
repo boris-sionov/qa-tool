@@ -33,8 +33,7 @@ export class AndroidTvInfoComponent implements OnInit, OnDestroy {
     constructor(private adb: AdbService, public state: AdbStateService) {}
 
     ngOnInit(): void {
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+        this.loadDevices();
         this.sub = this.state.connection$.subscribe(conn => {
             this.device = conn.device;
             this.info = [];
@@ -46,6 +45,17 @@ export class AndroidTvInfoComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void { this.sub?.unsubscribe(); }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+    }
+
+    /** The picker's Reset: find the TVs adb holds, then redraw the list with what was saved. */
+    async reset(): Promise<void> {
+        await this.state.reset();
+        this.loadDevices();
+    }
 
     /** A click on a row of the picker: open that TV. */
     pick(key: string): void {
