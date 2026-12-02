@@ -1,3 +1,4 @@
+@use '../../../../styles/btn' as *;
 $primary-blue: #5B9FF5;
 $text-secondary: #A8B8CC;
 
@@ -20,6 +21,14 @@ $text-secondary: #A8B8CC;
     color: #fff;
   }
 }
+
+.head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reset-btn { @include btn-base(40px); @include btn-secondary; }
 
 .kicker {
   font-size: 11px;

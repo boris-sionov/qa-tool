@@ -74,6 +74,19 @@ export class AndroidTvDevicesComponent implements OnInit {
         this.devices = this.state.getSavedDevices();
     }
 
+    async removeAll(): Promise<void> {
+        const saved = this.state.getSavedDevices();
+        const confirm = MessageDialogComponent.open(this.modalService, {
+            title: 'Delete All Devices',
+            message: `Remove all ${saved.length} saved ${saved.length === 1 ? 'device' : 'devices'}? This cannot be undone.`,
+            positive: 'Delete All', positiveStyle: 'danger', negative: 'Cancel', autofocus: 'negative',
+        });
+        if (!await confirm.result.catch(() => false)) return;
+        await Promise.all(saved.map(d => this.adb.disconnect(deviceSerial(d)).catch(noop)));
+        this.state.removeAllDevices();
+        this.devices = [];
+    }
+
     get selectedSerial(): string | null {
         const sel = this.state.selected$.value;
         return sel && deviceSerial(sel);

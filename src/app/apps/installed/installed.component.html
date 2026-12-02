@@ -54,9 +54,14 @@
                 </button>
               }
               <button class="app-action primary" type="button" aria-label="Launch"
-                      (click)="parent.launchApp(pkg.id)">
-                <i class="bi bi-play-fill"></i>
-                <span>Launch</span>
+                      [disabled]="parent.launching === pkg.id" (click)="parent.launchApp(pkg.id)">
+                @if (parent.launching === pkg.id) {
+                  <app-spinner size="sm" tone="inherit"></app-spinner>
+                  <span>Opening</span>
+                } @else {
+                  <i class="bi bi-play-fill"></i>
+                  <span>Launch</span>
+                }
               </button>
               <button class="app-action warning" type="button" aria-label="Kill"
                       (click)="parent.killApp(pkg.id)">

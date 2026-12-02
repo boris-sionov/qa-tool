@@ -1,5 +1,6 @@
 import {Injectable} from '@angular/core';
 import {open as showOpenDialog} from '@tauri-apps/plugin-dialog';
+import {downloadDir, join} from '@tauri-apps/api/path';
 import {Channel, invoke} from '@tauri-apps/api/core';
 import {DeviceProvider, DeviceInfo, Platform, PlatformApp, PlatformDevice} from '../models/device-provider.interface';
 
@@ -177,6 +178,10 @@ export class AdbService implements DeviceProvider {
         return invoke<void>('plugin:adb-manager|adb_launch', {serial, packageId});
     }
 
+    async isForeground(serial: string, packageId: string): Promise<boolean> {
+        return invoke<boolean>('plugin:adb-manager|adb_is_foreground', {serial, packageId});
+    }
+
     /** Streams the app's logcat lines (the whole device's when `packageId` is empty); `null` arrives once when the stream ends. `clear` empties the TV's log first. */
     async logcatStart(serial: string, packageId: string, onLine: (line: string | null) => void, clear = false): Promise<void> {
         const channel = new Channel<string | null>();
@@ -190,6 +195,14 @@ export class AdbService implements DeviceProvider {
 
     async forceStop(serial: string, packageId: string): Promise<void> {
         return invoke<void>('plugin:adb-manager|adb_force_stop', {serial, packageId});
+    }
+
+    /** Saves a PNG of the TV's screen to Downloads (`<name>_screenshot_<time>.png`) and resolves with its path. */
+    async screenshot(serial: string, deviceName: string): Promise<string> {
+        const stamp = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
+        const path = await join(await downloadDir(), `${deviceName.replace(/[^\w.-]+/g, '-')}_screenshot_${stamp}.png`);
+        await invoke<void>('plugin:adb-manager|adb_screenshot', {serial, path});
+        return path;
     }
 
     async uninstall(serial: string, packageId: string): Promise<void> {

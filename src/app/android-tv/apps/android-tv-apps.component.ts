@@ -51,6 +51,18 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         ref.result.catch(noop);
     }
 
+    async screenshot(): Promise<void> {
+        if (!this.serial || !this.selected) return;
+        try {
+            const path = await this.adb.screenshot(this.serial, this.selected.name);
+            MessageDialogComponent.open(this.modalService, {title: 'Screenshot saved', message: path, positive: 'Close'});
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to take a screenshot', message: extractMessage(e, 'Failed to take a screenshot'), positive: 'Close',
+            });
+        }
+    }
+
     /** The icon to draw for an app, or `null` for the ATV placeholder. */
     iconPath(packageId: string): string | null {
         return this.iconPaths.get(packageId) ?? null;
@@ -92,8 +104,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
             if (conn.status === 'connected') this.loadPackages();
         }));
 
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+        this.loadDevices();
     }
 
     ngOnDestroy(): void {
@@ -103,6 +114,17 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     get serial(): string | null {
         const dev = this.state.selected$.value;
         return dev ? deviceSerial(dev) : null;
+    }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+    }
+
+    /** The picker's Reset: find the TVs adb holds, then redraw the list with what was saved. */
+    async reset(): Promise<void> {
+        await this.state.reset();
+        this.loadDevices();
     }
 
     /** A click on a row of the picker: open that TV. */
@@ -229,20 +251,43 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         }
     }
 
-    launchApp(pkg: AdbPackageInfo): void {
-        if (!this.serial) return;
-        this.adb.launch(this.serial, pkg.id).catch(e =>
+    /** Package ids being opened: the Launch button shows a spinner from the click until the TV has the app on screen. */
+    launching = new Set<string>();
+
+    async launchApp(pkg: AdbPackageInfo): Promise<void> {
+        const serial = this.serial;
+        if (!serial || this.launching.has(pkg.id)) return;
+        this.launching.add(pkg.id);
+        try {
+            await this.adb.launch(serial, pkg.id);
+            // shortcut: gives up after 15 s without an error (a slow app or a permission screen is not a failure)
+            for (let i = 0; i < 15 && !await this.adb.isForeground(serial, pkg.id).catch(() => true); i++) {
+                await new Promise(r => setTimeout(r, 1000));
+            }
+        } catch (e) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to launch', message: extractMessage(e, 'Failed to launch'), positive: 'Close',
-            }));
+            });
+        } finally {
+            this.launching.delete(pkg.id);
+        }
     }
 
-    killApp(pkg: AdbPackageInfo): void {
-        if (!this.serial) return;
-        this.adb.forceStop(this.serial, pkg.id).catch(e =>
+    /** Package ids being stopped: the Kill button shows a spinner while adb force-stops the app. */
+    killing = new Set<string>();
+
+    async killApp(pkg: AdbPackageInfo): Promise<void> {
+        if (!this.serial || this.killing.has(pkg.id)) return;
+        this.killing.add(pkg.id);
+        try {
+            await this.adb.forceStop(this.serial, pkg.id);
+        } catch (e) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to kill', message: extractMessage(e, 'Failed to kill app'), positive: 'Close',
-            }));
+            });
+        } finally {
+            this.killing.delete(pkg.id);
+        }
     }
 
     async removePackage(pkg: AdbPackageInfo): Promise<void> {
@@ -253,7 +298,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
             positive: 'Uninstall', positiveStyle: 'danger', negative: 'Cancel', autofocus: 'negative',
         });
         if (!await confirm.result.catch(() => false)) return;
-        const progress = ProgressDialogComponent.open(this.modalService);
+        this.removing.add(pkg.id);
         try {
             await this.adb.uninstall(this.serial, pkg.id);
             this.state.invalidatePackages(this.serial);
@@ -263,7 +308,10 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                 title: 'Failed to uninstall', message: extractMessage(e, 'Failed to uninstall'), positive: 'Close',
             });
         } finally {
-            progress.close(true);
+            this.removing.delete(pkg.id);
         }
     }
+
+    /** Package ids being uninstalled: the Remove button shows a spinner instead of a blocking dialog. */
+    removing = new Set<string>();
 }
