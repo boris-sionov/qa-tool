@@ -1,5 +1,5 @@
 import {TizenPrereqCheck, TizenPrerequisites} from '../../../core/services/sdb.service';
-import {changedChecks, loadSavedCheck, saveCheck} from './saved-check';
+import {allInstalled, changedChecks, loadReady, loadSavedCheck, saveCheck, saveReady} from './saved-check';
 
 function check(id: string, detail = 'v1', status: TizenPrereqCheck['status'] = 'ok'): TizenPrereqCheck {
     return {id, label: id, status, detail, hint: null};
@@ -22,6 +22,24 @@ describe('changedChecks', () => {
         expect(changed.get('sdb')?.detail).toBe('v1');
         expect(changed.get('studio')?.status).toBe('ok');
         expect(changed.get('studio-sdb')).toBeNull();
+    });
+});
+
+describe('ready flag', () => {
+    afterEach(() => localStorage.removeItem('smart-tv-qa-tizen-ready'));
+
+    it('is remembered, and cleared by a miss', () => {
+        expect(loadReady()).toBeFalse();
+        saveReady(true);
+        expect(loadReady()).toBeTrue();
+        saveReady(false);
+        expect(loadReady()).toBeFalse();
+    });
+
+    it('counts a check as installed only when no row failed', () => {
+        expect(allInstalled(result(check('a'), check('b')))).toBeTrue();
+        expect(allInstalled(result(check('a'), check('b', 'x', 'fail')))).toBeFalse();
+        expect(allInstalled(result())).toBeFalse();
     });
 });
 
