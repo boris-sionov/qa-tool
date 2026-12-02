@@ -6,7 +6,7 @@ import {Subscription} from 'rxjs';
 import {open as openUrl} from '@tauri-apps/plugin-shell';
 import {SdbAppInfo, SdbService, WgtIcon} from '../../core/services/sdb.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
-import {ProgressDialogComponent, ProgressStep} from '../../shared/components/progress-dialog/progress-dialog.component';
+import {ProgressDialogComponent} from '../../shared/components/progress-dialog/progress-dialog.component';
 import {tizenSerial, TizenDevice, TizenStateService} from '../tizen-state.service';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
 import {TizenWizardComponent} from '../wizard/tizen-wizard.component';
@@ -277,8 +277,13 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
             if (!certProfile) return; // user skipped
         }
 
-        // Get Tizen Studio path (saved when cert was configured)
-        const studioPath = this.state.getStudioPath();
+        // Tizen Studio: the path saved when the certificate was configured, otherwise the one the app
+        // finds (on Windows, inside QA Tool's own folder), which is then remembered.
+        let studioPath = this.state.getStudioPath();
+        if (!studioPath) {
+            studioPath = (await this.sdb.detectTizenStudio().catch(() => null))?.path ?? null;
+            if (studioPath) this.state.setStudioPath(studioPath);
+        }
         if (!studioPath) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Tizen Studio path unknown',
@@ -290,34 +295,23 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
 
         const icon = await this.environmentIconFor(path);
 
-        const INSTALL_STEPS: ProgressStep[] = [
-            {key: 'disconnecting', label: 'Disconnecting from TizenBrew'},
-            {key: 'waiting',       label: 'Waiting for port to release'},
-            {key: 'certificate',   label: 'Matching certificate to TV'},
-            {key: 'connecting',    label: 'Connecting with SDB'},
-            {key: 'connected',     label: 'Connection established'},
-            {key: 'building',      label: icon ? `Building package with the ${icon.label} icon` : 'Building package'},
-            {key: 'installing',    label: 'Installing on TV'},
-        ];
-
+        // One bar, one title: the stages (certificate, connect, sign, send) are not QA's concern.
         const progress = ProgressDialogComponent.open(this.modalService);
         const dialog = progress.componentInstance as ProgressDialogComponent;
-        dialog.setSteps(INSTALL_STEPS);
+        const TITLE = 'Installing on the TV';
+        dialog.update(TITLE, 0);
         let progressClosed = false;
         this.installing = true;
         try {
             await this.sdb.installSigned(
                 this.serial, path, certProfile, studioPath,
-                p => dialog.update(p.message, p.percent, p.step),
+                p => dialog.update(TITLE, p.percent),
                 icon?.wgtIcon,
             );
-            if (this.iconProblem) {
-                dialog.update(`Installed, but the environment icon was skipped: ${this.iconProblem}`, 95, 'done');
-            }
-            dialog.update('Refreshing app list…', 95, 'done');
+            dialog.update(TITLE, 99);
             if (this.serial) this.state.invalidateApps(this.serial);
             await this.loadApps();
-            dialog.update('Done', 100, 'done');
+            dialog.update(TITLE, 100);
         } catch (e) {
             progressClosed = true;
             progress.close(true);

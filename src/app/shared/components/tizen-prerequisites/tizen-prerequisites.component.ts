@@ -10,8 +10,9 @@ import {changedChecks, loadSavedCheck, saveCheck} from './saved-check';
 import {SpinnerComponent} from '../spinner/spinner.component';
 
 /**
- * Lists what the Samsung flows need installed on this machine — sdb, Tizen Studio, its CLI and
- * Java — with ✓ / ✕ and a fix for each miss, so QA finds out before an install fails halfway.
+ * Lists what the Samsung flows need installed on this machine — Tizen Studio, its CLI, Java, Device
+ * Manager and Certificate Manager — with ✓ / ✕ and the manual install steps for each miss, so QA finds out
+ * before an install fails halfway. Samsung's tools are installed by hand; nothing here installs them.
  *
  * It opens on the last saved check, checks again straight away, and marks every row that came out
  * different from the saved one.
@@ -79,15 +80,22 @@ export class TizenPrerequisitesComponent implements OnInit {
         this.checkedAt = at;
     }
 
+    /** The tool being opened. The backend answers once its window is up — a few seconds, since both
+     *  are Java programs — so the button says so meanwhile instead of looking like nothing happened. */
+    opening: 'device' | 'certificate' | null = null;
+
     /** Opens Tizen Studio's Device Manager or Certificate Manager from the Studio the check found. */
     async openTool(tool: 'device' | 'certificate'): Promise<void> {
-        if (!this.studioPath) return;
+        if (!this.studioPath || this.opening) return;
+        this.opening = tool;
         try {
             await (tool === 'device'
                 ? this.sdb.openDeviceManager(this.studioPath)
                 : this.sdb.openCertificateManager(this.studioPath));
         } catch (e) {
             this.error = extractMessage(e, `Failed to open ${tool === 'device' ? 'Device' : 'Certificate'} Manager`);
+        } finally {
+            this.opening = null;
         }
     }
 }

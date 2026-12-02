@@ -23,7 +23,7 @@ export interface TizenInfoEntry {
 }
 
 export interface InstallProgress {
-    step: 'disconnecting' | 'waiting' | 'connecting' | 'connected' | 'building' | 'installing' | 'done';
+    step: 'certificate' | 'connecting' | 'connected' | 'building' | 'installing' | 'done';
     message: string;
     percent: number;
 }
@@ -89,6 +89,14 @@ export interface TizenPrerequisites {
     os: string;
     /** `aarch64` or `x86_64`. */
     arch: string;
+}
+
+/** Progress of the one-click Tizen Studio install (`tizen_install_studio`). */
+export interface StudioInstallProgress {
+    step: 'downloading' | 'installing' | 'verifying' | 'done';
+    message: string;
+    /** 0–100 over the download (first half), the install and the check. */
+    percent: number;
 }
 
 interface RawTizenAppInfo {
@@ -272,6 +280,17 @@ export class SdbService implements DeviceProvider {
     /** Checks this machine has what the Samsung flows need: sdb, Tizen Studio, its CLI, Java. */
     async checkPrerequisites(studioPath: string | null): Promise<TizenPrerequisites> {
         return invoke<TizenPrerequisites>('plugin:adb-manager|tizen_check_prerequisites', {studioPath});
+    }
+
+    /**
+     * Downloads Samsung's Tizen Studio CLI installer and runs it with `--accept-license` into the
+     * default folder. The caller must have the user's acceptance of Samsung's licence first.
+     * Resolves with the folder it installed into.
+     */
+    async installTizenStudio(onProgress?: (p: StudioInstallProgress) => void): Promise<string> {
+        const ch = new Channel<StudioInstallProgress>();
+        if (onProgress) ch.onmessage = onProgress;
+        return invoke<string>('plugin:adb-manager|tizen_install_studio', {onProgress: ch});
     }
 
     async openCertificateManager(studioPath: string): Promise<void> {

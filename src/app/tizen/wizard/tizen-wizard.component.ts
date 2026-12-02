@@ -106,15 +106,16 @@ export class TizenWizardComponent implements OnInit {
         }
     }
 
-    saveCert(): void {
+    async saveCert(): Promise<void> {
         if (!this.certProfileName) return;
         this.state.setCertProfile(this.certProfileName);
-        // Derive home from cert path: /Users/borissionov/SamsungCertificate/... → /Users/borissionov
-        const parts = this.certFilePath.replace(/\\/g, '/').split('/');
-        // On macOS: ['', 'Users', 'borissionov', 'SamsungCertificate', ...]
-        const homeDir = parts.length >= 3 ? '/' + parts[1] + '/' + parts[2] : '';
-        if (homeDir) {
-            this.state.setStudioPath(homeDir + '/tizen-studio');
+        // Remember the Tizen Studio the app actually finds — on Windows the one inside QA Tool's own
+        // folder. It used to be guessed from the certificate's path (`<home>/tizen-studio`), which on
+        // Windows came out as `/Users/<name>/tizen-studio`, a path that does not exist, and the signed
+        // install then failed to find the Tizen CLI.
+        const studio = await this.sdb.detectTizenStudio().catch(() => null);
+        if (studio?.path) {
+            this.state.setStudioPath(studio.path);
         }
         this.modal.close({certProfile: this.certProfileName});
     }

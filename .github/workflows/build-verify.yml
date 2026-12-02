@@ -115,6 +115,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path src-tauri\binaries | Out-Null
           powershell -ExecutionPolicy Bypass -File scripts/download-sdb.ps1
 
+      - name: Download Visual C++ 2013 runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri\binaries | Out-Null
+          powershell -ExecutionPolicy Bypass -File scripts/download-vcredist.ps1
+
       - name: Copy binaries for ARM64 cross-compile (Windows)
         if: matrix.rust-target == 'aarch64-pc-windows-msvc'
         shell: pwsh
