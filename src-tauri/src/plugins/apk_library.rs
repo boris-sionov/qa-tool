@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_http::reqwest::Url;
 
+use super::no_window::NoWindow;
 use crate::error::Error;
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -309,9 +310,9 @@ fn parse_json_listing(base: &Url, body: &str) -> Option<Vec<LibraryApk>> {
 #[tauri::command]
 pub(crate) async fn tailscale_state(host: String) -> Result<String, Error> {
     let output = if cfg!(windows) {
-        std::process::Command::new("ipconfig").output()
+        std::process::Command::new("ipconfig").no_window().output()
     } else {
-        std::process::Command::new("ifconfig").output()
+        std::process::Command::new("ifconfig").no_window().output()
     }
     .map_err(|e| Error::new(format!("Could not list network interfaces: {e}")))?;
     if !String::from_utf8_lossy(&output.stdout).split_whitespace().any(is_tailscale_ip) {

@@ -115,6 +115,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path src-tauri\binaries | Out-Null
           powershell -ExecutionPolicy Bypass -File scripts/download-sdb.ps1
 
+      - name: Download Visual C++ 2013 runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri\binaries | Out-Null
+          powershell -ExecutionPolicy Bypass -File scripts/download-vcredist.ps1
+
       - name: Copy binaries for ARM64 cross-compile (Windows)
         if: matrix.rust-target == 'aarch64-pc-windows-msvc'
         shell: pwsh
@@ -131,4 +138,8 @@ jobs:
       # missing from the three permission lists. After Build because compiling the crate needs dist/.
       - name: Rust tests
         if: runner.os == 'Linux' && matrix.variant == 'full'
-        run: cargo test -p qa-tool
+        run: |
+          # The ssh tests start one sshd container each, in parallel. Pull the image once, with
+          # retries, so they do not all hit the registry's rate limit at the same moment.
+          for i in 1 2 3 4 5; do docker pull public.ecr.aws/panubo/sshd:latest && break; sleep 20; done
+          cargo test -p qa-tool

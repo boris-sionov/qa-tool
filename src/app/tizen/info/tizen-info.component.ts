@@ -51,15 +51,16 @@ export class TizenInfoComponent implements OnInit, OnDestroy {
         try {
             const basic = await this.sdb.getDeviceInfo(serial).catch(() => null);
 
-            const modelName    = basic?.model      ?? '';
-            const tizenVersion = basic?.osVersion  ?? '';
-            const platform     = 'tv';
-
+            // The same cards as Android TV: the model and the OS stand out, the rest is the TV's name
+            // and address.
             this.info = [
-                {label: 'Model Name',     value: modelName,     icon: 'bi-tag-fill',   highlight: true},
-                {label: 'Tizen Version',  value: tizenVersion,  icon: 'bi-display',    highlight: true},
-                {label: 'Platform',       value: platform,      icon: 'bi-layers-fill', highlight: true},
-            ].filter(row => row.value !== '');
+                {label: 'Device Name',   value: dev.name,               icon: 'bi-tv'},
+                {label: 'Model',         value: basic?.model ?? '',     icon: 'bi-tag-fill', highlight: true},
+                {label: 'Tizen Version', value: basic?.osVersion ?? '', icon: 'bi-display',  highlight: true},
+                {label: 'IP Address',    value: dev.ip,                 icon: 'bi-router-fill'},
+                // What the TV's certificate has to list to take a signed install.
+                {label: 'DUID',          value: basic?.['duid'] ?? '',  icon: 'bi-fingerprint'},
+            ];
 
         } catch (e) {
             this.error = e as Error;
@@ -75,14 +76,10 @@ export class TizenInfoComponent implements OnInit, OnDestroy {
     }
 
     async copyDeviceInfo(): Promise<void> {
-        const model    = this.info.find(i => i.label === 'Model Name')?.value ?? '';
-        const tizen    = this.info.find(i => i.label === 'Tizen Version')?.value ?? '';
-        const platform = this.info.find(i => i.label === 'Platform')?.value ?? '';
-        const text = [
-            model    && `Model: ${model}`,
-            tizen    && `Tizen: ${tizen}`,
-            platform && `Platform: ${platform}`,
-        ].filter(Boolean).join('\n') || (this.device?.name ?? '');
+        // As on Android TV: the two highlighted facts, nothing else.
+        const model = this.info.find(i => i.label === 'Model')?.value || '';
+        const tizen = this.info.find(i => i.label === 'Tizen Version')?.value || '';
+        const text = `Model: ${model}\nTizen Version: ${tizen}`;
         try {
             await navigator.clipboard.writeText(text);
             this.copySuccess = true;

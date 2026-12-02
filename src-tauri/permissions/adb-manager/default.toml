@@ -62,4 +62,5 @@ permissions = [
   "allow-tizen-open-certificate-manager",
   "allow-tizen-open-device-manager",
   "allow-tizen-check-prerequisites",
+  "allow-tizen-install-studio",
 ]

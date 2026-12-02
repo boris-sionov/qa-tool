@@ -178,7 +178,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         const progress = ProgressDialogComponent.open(this.modalService);
         const component = progress.componentInstance as ProgressDialogComponent;
         try {
-            component.update('Installing APK...', 50);
+            component.update('Installing on the TV', 50);
             await this.adb.install(this.serial, path);
             if (this.serial) this.state.invalidatePackages(this.serial);
             await this.loadPackages();
@@ -213,14 +213,11 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
 
         const progress = ProgressDialogComponent.open(this.modalService);
         const dialog = progress.componentInstance as ProgressDialogComponent;
-        dialog.setSteps([
-            {key: 'fetch', label: 'Getting the APK from the library'},
-            {key: 'install', label: 'Installing on TV'},
-        ]);
+        const TITLE = 'Installing on the TV';
         try {
-            dialog.update(`Getting ${label}…`, 20, 'fetch');
+            dialog.update(TITLE, 20);
             const path = pick.kind === 'store' ? await this.adb.fetchFromLibrary(pick.apk.location) : pick.build.path;
-            dialog.update(`Installing ${label}…`, 60, 'install');
+            dialog.update(TITLE, 60);
             try {
                 await this.adb.install(serial, path, true);
             } catch (e) {
@@ -236,12 +233,12 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                     positive: 'Uninstall and install', positiveStyle: 'danger', negative: 'Cancel', autofocus: 'negative',
                 });
                 if (!await confirm.result.catch(() => false)) return;
-                dialog.update(`Uninstalling ${packageId}…`, 75, 'install');
+                dialog.update(TITLE, 75);
                 await this.adb.uninstall(serial, packageId);
-                dialog.update(`Installing ${label}…`, 85, 'install');
+                dialog.update(TITLE, 85);
                 await this.adb.install(serial, path, true);
             }
-            dialog.update('Done', 100, 'done');
+            dialog.update(TITLE, 100);
             this.state.invalidatePackages(serial);
             await this.loadPackages(true);
         } catch (e) {

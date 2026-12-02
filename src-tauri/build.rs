@@ -126,6 +126,7 @@ fn main() {
                     "tizen_open_certificate_manager",
                     "tizen_open_device_manager",
                     "tizen_check_prerequisites",
+                    "tizen_install_studio",
                 ]),
             ),
     )

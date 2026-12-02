@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, plugin::{Builder, TauriPlugin}, Runtime};
-use tauri_plugin_shell::ShellExt;
+use super::no_window::NoWindow;
 extern crate native_tls;
 
 use base64::Engine as _;
@@ -194,6 +194,7 @@ fn sign_wgt(file_path: &str, profile: &str, tizen_studio_path: &str) -> Result<(
 
     let out = Command::new(&tizen_bin)
         .args(["package", "-t", "wgt", "-s", profile, "--", file_path])
+        .no_window()
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -208,61 +209,6 @@ fn sign_wgt(file_path: &str, profile: &str, tizen_studio_path: &str) -> Result<(
         )));
     }
     Ok(())
-}
-
-/// Installs a signed WGT using the Tizen CLI.
-/// Connects SDB, installs, then disconnects — clean state every time.
-fn cli_install(serial: &str, file_path: &str, tizen_studio_path: &str) -> Result<String, Error> {
-    #[cfg(target_os = "windows")]
-    let sdb_bin   = format!(r"{tizen_studio_path}\tools\sdb.exe");
-    #[cfg(target_os = "windows")]
-    let tizen_bin = format!(r"{tizen_studio_path}\tools\ide\bin\tizen.bat");
-    #[cfg(not(target_os = "windows"))]
-    let sdb_bin   = format!("{tizen_studio_path}/tools/sdb");
-    #[cfg(not(target_os = "windows"))]
-    let tizen_bin = format!("{tizen_studio_path}/tools/ide/bin/tizen");
-
-    if !std::path::Path::new(&tizen_bin).exists() {
-        return Err(Error::new(format!("Tizen CLI not found at {tizen_bin}")));
-    }
-
-    // 1. Kill SDB server to drop any existing TizenBrew reverse connection
-    //    that would block a fresh sdb connect on port 26101
-    let _ = Command::new(&sdb_bin).args(["kill-server"]).output();
-    std::thread::sleep(Duration::from_millis(800));
-
-    // 2. Connect fresh
-    let conn = Command::new(&sdb_bin)
-        .args(["connect", serial])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| Error::new(format!("sdb connect failed: {e}")))?;
-    let conn_out = String::from_utf8_lossy(&conn.stdout).into_owned();
-    if !conn_out.contains("connected") {
-        return Err(Error::new(format!("Could not connect to {serial}: {conn_out}")));
-    }
-
-    // 3. Install
-    let result = Command::new(&tizen_bin)
-        .args(["install", "-n", file_path, "-s", serial])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output();
-
-    // 4. Disconnect regardless of install outcome
-    let _ = Command::new(&sdb_bin).args(["disconnect", serial]).output();
-
-    let out = result.map_err(|e| Error::new(format!("tizen install failed: {e}")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let combined = format!("{stdout}{stderr}");
-
-    if combined.contains("install completed") || combined.contains("successfully installed") {
-        Ok(combined)
-    } else {
-        Err(Error::new(combined))
-    }
 }
 
 // ── Certificate profile detection ────────────────────────────────────────────
@@ -375,10 +321,22 @@ fn pick_cert_profile(
     )))
 }
 
-/// `profiles.xml` lives in `tizen-studio-data`, a sibling of the Tizen Studio
-/// install dir, falling back to the one under $HOME.
+/// `profiles.xml` lives in Tizen Studio's data folder: the one `sdk.info` names
+/// (`TIZEN_SDK_DATA_PATH`), else `tizen-studio-data` beside the install, else the one under $HOME.
 pub(super) fn cert_profiles_path(tizen_studio_path: &str) -> String {
-    if let Some(parent) = std::path::Path::new(tizen_studio_path).parent() {
+    let studio = std::path::Path::new(tizen_studio_path);
+    let from_sdk_info = std::fs::read_to_string(studio.join("sdk.info")).ok().and_then(|info| {
+        info.lines()
+            .find_map(|l| l.trim().strip_prefix("TIZEN_SDK_DATA_PATH=").map(|v| v.trim().to_owned()))
+            .filter(|v| !v.is_empty())
+    });
+    if let Some(data) = from_sdk_info {
+        let candidate = std::path::Path::new(&data).join("profile").join("profiles.xml");
+        if candidate.exists() {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    if let Some(parent) = studio.parent() {
         let candidate = parent.join("tizen-studio-data/profile/profiles.xml");
         if candidate.exists() {
             return candidate.to_string_lossy().into_owned();
@@ -405,7 +363,11 @@ const CMD_OKAY: u32 = 0x59414b4f;
 const CMD_WRTE: u32 = 0x45545257;
 const CMD_CLSE: u32 = 0x45534c43;
 const ADB_VERSION: u32 = 0x01000000;
-const MAX_PAYLOAD: u32 = 4096;
+/// The largest packet we say we accept. The TV sends us no more than this, and takes no more than
+/// this from us in return: announcing 4096 made it refuse anything bigger, so the package went in
+/// 4 KB pieces, one acknowledgement each (47 s for 9 MB). With 262144 it takes 32 KB pieces
+/// (~1 MB/s, measured on a real TV 2026-12-01).
+const MAX_PAYLOAD: u32 = 256 * 1024;
 
 fn adb_crc32(data: &[u8]) -> u32 {
     data.iter().fold(0u32, |acc, &b| acc.wrapping_add(b as u32))
@@ -445,6 +407,67 @@ fn adb_read_msg(stream: &mut TcpStream) -> std::io::Result<(u32, u32, u32, Vec<u
 
 /// Open a fresh TCP connection to the TV and perform the ADB CNXN handshake.
 fn sdb_connect(addr: &str) -> Result<TcpStream, Error> {
+    sdb_connect_with_limit(addr).map(|(stream, _)| stream)
+}
+
+/// Like `sdb_connect`, and also returns the largest packet the TV says it accepts (the `maxdata`
+/// of its CNXN answer — 262,044 bytes on the TV checked on 2026-12-01).
+fn sdb_connect_with_limit(addr: &str) -> Result<(TcpStream, u32), Error> {
+    sdb_connect_full(addr).map(|(stream, max, _)| (stream, max))
+}
+
+/// The TV's CNXN answer carries a banner of `key=value;` capabilities (`profile_name`,
+/// `platform_version`, `sdbd_version`, …). Returns the pairs it holds.
+fn parse_banner(banner: &str) -> std::collections::HashMap<String, String> {
+    let body = banner.split_once("::").map(|(_, rest)| rest).unwrap_or(banner);
+    body.trim_matches('\0')
+        .split(';')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('\0').to_owned()))
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
+}
+
+/// `key:value` lines of the TV's `capability:` service — what `sdb capability` prints
+/// (`platform_version:10.0`, `profile_name:tv`, `sdbd_version:2.2.31`, …).
+fn parse_capabilities(text: &str) -> std::collections::HashMap<String, String> {
+    text.lines()
+        .filter_map(|line| line.split_once(':'))
+        // The first line of the answer starts with a stray byte (`?secure_protocol`): keys begin at the
+        // first letter.
+        .map(|(k, v)| (k.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).trim().to_owned(), v.trim().to_owned()))
+        .filter(|(k, _)| !k.is_empty() && !k.contains(' '))
+        .collect()
+}
+
+/// Asks the TV what `sdb capability` asks: opens its `capability:` service and reads the answer.
+/// This is where the Tizen version lives (`platform_version`); the CNXN banner only names the model.
+/// Read-only, one short connection (the TV serves one session at a time), closed on return.
+fn sdb_capabilities(addr: &str) -> Result<std::collections::HashMap<String, String>, Error> {
+    let mut stream = sdb_connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    adb_write_msg(&mut stream, CMD_OPEN, 1, 0, b"capability:\0")
+        .map_err(|e| Error::new(format!("capability OPEN failed: {e}")))?;
+    let (cmd, remote_id, _, _) = adb_read_msg(&mut stream)
+        .map_err(|e| Error::new(format!("capability answer: {e}")))?;
+    if cmd != CMD_OKAY {
+        return Err(Error::new("The TV does not offer its capabilities"));
+    }
+    let mut text = Vec::new();
+    // The answer is a few hundred bytes; a bounded loop keeps a TV that never closes from hanging us.
+    for _ in 0..16 {
+        match adb_read_msg(&mut stream) {
+            Ok((CMD_WRTE, _, _, payload)) => {
+                text.extend_from_slice(&payload);
+                let _ = adb_write_msg(&mut stream, CMD_OKAY, 1, remote_id, &[]);
+            }
+            _ => break,
+        }
+    }
+    Ok(parse_capabilities(&String::from_utf8_lossy(&text)))
+}
+
+fn sdb_connect_full(addr: &str) -> Result<(TcpStream, u32, String), Error> {
     let addr: SocketAddr = addr.parse()
         .map_err(|e| Error::new(format!("Invalid Samsung TV address: {e}")))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
@@ -458,13 +481,13 @@ fn sdb_connect(addr: &str) -> Result<TcpStream, Error> {
         .map_err(|e| Error::new(format!("Failed to send CNXN: {e}")))?;
 
     // Expect CNXN back
-    let (cmd, _, _, _) = adb_read_msg(&mut stream)
+    let (cmd, _, peer_max, banner) = adb_read_msg(&mut stream)
         .map_err(|e| Error::new(format!("Failed to read CNXN response: {e}")))?;
     if cmd != CMD_CNXN {
         return Err(Error::new(format!("Expected CNXN, got 0x{cmd:08X}")));
     }
 
-    Ok(stream)
+    Ok((stream, peer_max, String::from_utf8_lossy(&banner).into_owned()))
 }
 
 /// Run a shell command on the TV and return all output.
@@ -509,15 +532,96 @@ fn tizen_run_daemon_command(serial: &str, command: &str) -> Result<String, Error
     tizen_run_shell(serial, command)
 }
 
+/// The biggest sync `DATA` chunk ADB's sync protocol allows.
+/// Kept at 32 KB (message included): that size is the one measured to work on a real TV.
+const SYNC_DATA_MAX: usize = 32 * 1024 - 8;
+
+/// How much file data one sync `DATA` message carries, given the largest packet the TV accepts: the
+/// whole message (8 bytes of header plus the data) has to fit in one packet.
+fn sync_chunk(peer_max: u32) -> usize {
+    (peer_max as usize).saturating_sub(8).clamp(1024, SYNC_DATA_MAX)
+}
+
+/// The message in a sync `FAIL` reply (`FAIL`, a 4-byte length, the text).
+fn sync_failure(payload: &[u8]) -> Error {
+    let text = payload.get(8..).map(|t| String::from_utf8_lossy(t).trim().to_owned()).unwrap_or_default();
+    Error::new(format!("The TV refused the package: {}", if text.is_empty() { "no reason given".to_owned() } else { text }))
+}
+
+/// Waits for the TV's acknowledgement (`OKAY`) of one packet. Anything else means the TV has
+/// stopped the transfer, and silence is an error too — the old code ignored both, so a TV that
+/// stopped answering turned a few seconds of work into hours of waiting out read timeouts.
+fn wait_for_ack(stream: &mut TcpStream, local_id: u32, remote_id: u32) -> Result<(), Error> {
+    let (cmd, _, _, payload) = adb_read_msg(stream)
+        .map_err(|e| Error::new(format!("The TV stopped answering while the package was being sent: {e}")))?;
+    match cmd {
+        CMD_OKAY => Ok(()),
+        CMD_WRTE => {
+            let _ = adb_write_msg(stream, CMD_OKAY, local_id, remote_id, &[]);
+            Err(if payload.starts_with(b"FAIL") {
+                sync_failure(&payload)
+            } else {
+                Error::new("The TV answered in the middle of the transfer and the answer was not an acknowledgement")
+            })
+        }
+        CMD_CLSE => Err(Error::new("The TV closed the connection while the package was being sent")),
+        other => Err(Error::new(format!("Unexpected answer from the TV during the transfer (0x{other:08X})"))),
+    }
+}
+
+/// Sends `data` as WRTE packets of at most `peer_max` bytes, waiting for each one's acknowledgement.
+fn send_stream_bytes(
+    stream: &mut TcpStream,
+    local_id: u32,
+    remote_id: u32,
+    peer_max: usize,
+    data: &[u8],
+) -> Result<(), Error> {
+    for piece in data.chunks(peer_max.max(1)) {
+        adb_write_msg(stream, CMD_WRTE, local_id, remote_id, piece)
+            .map_err(|e| Error::new(format!("Could not send data to the TV: {e}")))?;
+        wait_for_ack(stream, local_id, remote_id)?;
+    }
+    Ok(())
+}
+
 /// Push a local file to the TV using ADB sync protocol over the SDB connection.
-/// The sync byte-stream is fragmented into ≤4096 byte WRTE packets as required by the protocol.
 fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<(), Error> {
+    tizen_push_file_with_progress(serial, local_path, remote_path, &mut |_, _| {})
+}
+
+/// Pushes a file, calling `progress(bytes sent, bytes in all)` after every chunk.
+///
+/// Packets are as big as the TV accepts: its CNXN answer names the limit (262,044 bytes on the TV
+/// checked on 2026-12-01), and the old code sent 4,096 regardless — about 2,200 packets for a 9 MB
+/// package, each waiting for the TV's acknowledgement across a Wi-Fi with a ping of 10–270 ms, which
+/// took minutes where the Tizen CLI's sdb takes 13 seconds for the same package.
+fn tizen_push_file_with_progress(
+    serial: &str,
+    local_path: &str,
+    remote_path: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), Error> {
+    push_file(serial, local_path, remote_path, progress, None)
+}
+
+/// The push itself. chunk_override replaces the chunk size worked out from the TV's limit; only the
+/// live speed test uses it, to find what a real TV accepts.
+fn push_file(
+    serial: &str,
+    local_path: &str,
+    remote_path: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    chunk_override: Option<usize>,
+) -> Result<(), Error> {
     use std::io::Read as _;
-    const FRAG: usize = MAX_PAYLOAD as usize; // 4096 — max WRTE payload
-    const DATA_CHUNK: usize = 32768;           // sync DATA payload size
 
     let addr = sdb_serial(serial);
-    let mut stream = sdb_connect(&addr)?;
+    let (mut stream, peer_max) = sdb_connect_with_limit(&addr)?;
+    // Never above what the TV said it takes; a TV that names nothing sensible gets the old 4 KB.
+    let peer_max = (peer_max as usize).max(4096);
+    let chunk = chunk_override.unwrap_or_else(|| sync_chunk(peer_max as u32));
+    let started = Instant::now();
 
     // Open sync: service
     adb_write_msg(&mut stream, CMD_OPEN, 1, 0, b"sync:\0")
@@ -528,32 +632,22 @@ fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<
         return Err(Error::new("sync service rejected".to_owned()));
     }
 
-    /// Send raw bytes as WRTE packets, fragmenting to FRAG-sized pieces.
-    /// Reads one OKAY ack per WRTE sent.
-    fn send_bytes(stream: &mut TcpStream, local_id: u32, remote_id: u32, data: &[u8]) -> std::io::Result<()> {
-        let mut offset = 0;
-        while offset < data.len() {
-            let end = (offset + FRAG).min(data.len());
-            adb_write_msg(stream, CMD_WRTE, local_id, remote_id, &data[offset..end])?;
-            let _ = adb_read_msg(stream); // consume OKAY ack
-            offset = end;
-        }
-        Ok(())
-    }
-
     // SEND,<remote_path>,<mode>
     let send_arg = format!("{remote_path},33188"); // 33188 = 0o100644
     let mut send_hdr = Vec::with_capacity(8 + send_arg.len());
     send_hdr.extend_from_slice(b"SEND");
     send_hdr.extend_from_slice(&(send_arg.len() as u32).to_le_bytes());
     send_hdr.extend_from_slice(send_arg.as_bytes());
-    send_bytes(&mut stream, 1, remote_id, &send_hdr)
-        .map_err(|e| Error::new(format!("sync SEND failed: {e}")))?;
+    send_stream_bytes(&mut stream, 1, remote_id, peer_max, &send_hdr)?;
 
-    // Stream file in DATA chunks
+    // Stream the file in DATA chunks, one packet each.
     let mut file = std::fs::File::open(local_path)
         .map_err(|e| Error::new(format!("Cannot open {local_path}: {e}")))?;
-    let mut raw = vec![0u8; DATA_CHUNK];
+    let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut raw = vec![0u8; chunk];
+    let mut sent = 0u64;
+    let mut packets = 0u32;
+    progress(0, total);
     loop {
         let n = file.read(&mut raw)
             .map_err(|e| Error::new(format!("File read error: {e}")))?;
@@ -562,8 +656,10 @@ fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<
         data_pkt.extend_from_slice(b"DATA");
         data_pkt.extend_from_slice(&(n as u32).to_le_bytes());
         data_pkt.extend_from_slice(&raw[..n]);
-        send_bytes(&mut stream, 1, remote_id, &data_pkt)
-            .map_err(|e| Error::new(format!("DATA send failed: {e}")))?;
+        send_stream_bytes(&mut stream, 1, remote_id, peer_max, &data_pkt)?;
+        sent += n as u64;
+        packets += 1;
+        progress(sent, total);
     }
 
     // DONE + timestamp
@@ -574,14 +670,36 @@ fn tizen_push_file(serial: &str, local_path: &str, remote_path: &str) -> Result<
     let mut done_pkt = [0u8; 8];
     done_pkt[0..4].copy_from_slice(b"DONE");
     done_pkt[4..8].copy_from_slice(&ts.to_le_bytes());
-    send_bytes(&mut stream, 1, remote_id, &done_pkt)
+    adb_write_msg(&mut stream, CMD_WRTE, 1, remote_id, &done_pkt)
         .map_err(|e| Error::new(format!("sync DONE failed: {e}")))?;
 
-    // Read final OKAY/FAIL from the TV
-    let _ = adb_read_msg(&mut stream);
+    // The TV acknowledges the packet (OKAY) and answers the sync request in a WRTE of its own:
+    // `OKAY` when the file is written, `FAIL` + a reason when it is not. A TV that never sends the
+    // answer is not treated as a failure (the old code never looked); a `FAIL` is.
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    for _ in 0..4 {
+        match adb_read_msg(&mut stream) {
+            Ok((CMD_OKAY, ..)) => {}
+            Ok((CMD_WRTE, _, _, payload)) => {
+                let _ = adb_write_msg(&mut stream, CMD_OKAY, 1, remote_id, &[]);
+                if payload.starts_with(b"FAIL") {
+                    return Err(sync_failure(&payload));
+                }
+                break;
+            }
+            Ok((CMD_CLSE, ..)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = adb_write_msg(&mut stream, CMD_CLSE, 1, remote_id, &[]);
+
+    let secs = started.elapsed().as_secs_f64().max(0.001);
+    log::info!(
+        "[Tizen] pushed {total} bytes to {remote_path} in {secs:.1} s ({:.0} KB/s) — {packets} data packets of up to {chunk} bytes (the TV accepts {peer_max})",
+        total as f64 / 1024.0 / secs
+    );
     Ok(())
 }
-
 /// Run a shell command with a timeout — used for debug port detection.
 fn tizen_run_shell_for(serial: &str, command: &str, timeout: Duration) -> Result<String, Error> {
     let addr = sdb_serial(serial);
@@ -761,34 +879,128 @@ pub(crate) async fn tizen_get_prop(serial: String, prop: String) -> Result<Strin
 
 #[tauri::command]
 pub(crate) async fn tizen_get_device_info(serial: String) -> Result<serde_json::Value, Error> {
-    let ini = tizen_run_shell(&serial, "0 cat /etc/info.ini").unwrap_or_default();
-    let mut model = String::new();
-    let mut manufacturer = String::new();
-    let mut fw_version = String::new();
-    let mut manufacturer = String::new();
-    let mut fw_version = String::new();
-    for line in ini.lines() {
-        let line = line.trim();
-        let lower = line.to_lowercase();
-        if lower.starts_with("model_name=") {
-            model = line[11..].trim().to_owned();
-        } else if lower.starts_with("manufacturer=") {
-            manufacturer = line[13..].trim().to_owned();
-        } else if lower.starts_with("sw_version=") {
-            fw_version = line[11..].trim().to_owned();
-        }
-    }
+    use super::net_scan::{os_for, samsung_device_info, samsung_year, unescape_samsung};
 
-    if manufacturer.is_empty() {
-        manufacturer = "Samsung".to_owned();
+    // What a TV tells about itself without Developer mode or a pairing prompt, from three places —
+    // each may be missing, none is required:
+    //  - `:8001/api/v2/`: name, model, firmware, resolution, country, network, developer mode;
+    //  - the capability banner of its SDB handshake: `profile_name`, `platform_version`, …;
+    //  - its DUID (`0 getduid`).
+    // (The old source, `0 cat /etc/info.ini`, needs `cat`, which a retail TV's restricted shell
+    // does not have, so it stays only as a last resort.)
+    let ip = sdb_serial(&serial).split(':').next().unwrap_or_default().to_owned();
+    let (banner, duid, ini) = {
+        let s = serial.clone();
+        tokio::task::spawn_blocking(move || {
+            let banner = sdb_capabilities(&sdb_serial(&s)).unwrap_or_default();
+            // The TV serves one session at a time: let it release the handshake's before the next.
+            std::thread::sleep(Duration::from_millis(400));
+            let duid = read_duid(&s).ok();
+            let ini = tizen_run_shell(&s, "0 cat /etc/info.ini").unwrap_or_default();
+            (banner, duid, ini)
+        })
+        .await
+        .map_err(|e| Error::new(format!("info task: {e}")))?
+    };
+    let rest = samsung_device_info(&ip).await;
+    let text = |key: &str| -> String {
+        rest.as_ref()
+            .and_then(|d| d.get(key))
+            .map(|v| match v {
+                serde_json::Value::String(s) => unescape_samsung(s),
+                other => other.to_string(),
+            })
+            .unwrap_or_default()
+    };
+    let ini_value = |key: &str| -> String {
+        ini.lines()
+            .find_map(|l| l.trim().to_lowercase().starts_with(&format!("{key}=")).then(|| l.trim()[key.len() + 1..].trim().to_owned()))
+            .unwrap_or_default()
+    };
+
+    let model_code = text("model");
+    let year = samsung_year(&model_code);
+    let mut model = text("modelName");
+    if model.is_empty() {
+        model = ini_value("model_name");
     }
-    let os_version = fw_version;
+    // The Tizen version: the TV's own `platform_version` when its banner has one, otherwise the one
+    // that shipped on that model year.
+    let tizen = banner
+        .get("platform_version")
+        .filter(|v| !v.is_empty())
+        .map(|v| format!("Tizen {v}"))
+        .or_else(|| year.and_then(|y| os_for("tizen", y)))
+        // A model year newer than the table (a 2026 TV reports `26_X22U_UHD`) has no known version yet:
+        // say what is known rather than leave the field empty or guess a number.
+        .or_else(|| year.map(|y| format!("Tizen ({y} model)")))
+        .unwrap_or_default();
+    let mut firmware = text("firmwareVersion");
+    if firmware.is_empty() {
+        firmware = ini_value("sw_version");
+    }
+    let manufacturer = Some(ini_value("manufacturer")).filter(|m| !m.is_empty()).unwrap_or_else(|| "Samsung".to_owned());
+    let year_text = year.map(|y| y.to_string()).unwrap_or_default();
+    let developer_mode = match text("developerMode").trim_matches('"') {
+        "1" | "true" => "On".to_owned(),
+        "0" | "false" => "Off".to_owned(),
+        _ => String::new(),
+    };
 
     Ok(serde_json::json!({
         "model": model,
         "manufacturer": manufacturer,
-        "osVersion": os_version
+        "osVersion": tizen,
+        "name": text("name"),
+        "modelCode": model_code,
+        "year": year_text,
+        "firmware": firmware,
+        "resolution": text("resolution"),
+        "country": text("countryCode"),
+        "network": text("networkType"),
+        "developerMode": developer_mode,
+        "duid": duid.unwrap_or_default(),
+        "sdbProfile": banner.get("profile_name").cloned().unwrap_or_default(),
+        "sdbdVersion": banner.get("sdbd_version").cloned().unwrap_or_default(),
     }))
+}
+
+#[cfg(test)]
+mod device_info_tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_are_read_from_the_tvs_own_answer() {
+        // Read from a real TV (UE43M70HAUXSQ) on 2026-12-02.
+        let answer = "\u{3f}secure_protocol:enabled\nprofile_name:tv\nvendor_name:Samsung\nplatform_version:10.0\nproduct_version:4.0\nsdbd_version:2.2.31\nsdk_toolpath:/home/owner/share/tmp/sdk_tools\n";
+        let caps = parse_capabilities(answer);
+        assert_eq!(caps.get("platform_version").map(String::as_str), Some("10.0"));
+        assert_eq!(caps.get("profile_name").map(String::as_str), Some("tv"));
+        assert_eq!(caps.get("sdbd_version").map(String::as_str), Some("2.2.31"));
+        assert_eq!(caps.get("secure_protocol").map(String::as_str), Some("enabled"));
+        assert_eq!(caps.get("sdk_toolpath").map(String::as_str), Some("/home/owner/share/tmp/sdk_tools"));
+        assert!(parse_capabilities("").is_empty());
+    }
+
+    #[test]
+    fn banner_pairs_are_read_from_the_cnxn_answer() {
+        let banner = "device::profile_name=tv;vendor_name=Samsung;platform_version=6.5;sdbd_version=4.2.25;\0";
+        let caps = parse_banner(banner);
+        assert_eq!(caps.get("profile_name").map(String::as_str), Some("tv"));
+        assert_eq!(caps.get("platform_version").map(String::as_str), Some("6.5"));
+        assert_eq!(caps.get("sdbd_version").map(String::as_str), Some("4.2.25"));
+        assert!(parse_banner("").is_empty());
+        assert!(parse_banner("device::").is_empty());
+    }
+
+    #[test]
+    fn model_year_and_tizen_come_from_the_model_code() {
+        use super::super::net_scan::{os_for, samsung_year};
+        let year = samsung_year("24_NKL_UHD_T09");
+        assert_eq!(year, Some(2024));
+        assert_eq!(os_for("tizen", 2024).as_deref(), Some("Tizen 8.0"));
+        assert_eq!(samsung_year("garbage"), None);
+    }
 }
 
 #[tauri::command]
@@ -1100,7 +1312,7 @@ pub(crate) async fn tizen_daemon_command(serial: String, command: String) -> Res
 /// signing, and the entry it replaces. Both absent for a build we ship no badge for.
 #[tauri::command]
 pub(crate) async fn tizen_install_signed<R: Runtime>(
-    app: AppHandle<R>,
+    _app: AppHandle<R>,
     serial: String,
     file_path: String,
     cert_profile: String,
@@ -1128,28 +1340,29 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
         return Err(Error::new(format!("Tizen CLI not found at {tizen_bin}")));
     }
 
-    // Step 1 — Graceful disconnect so the TV's SDB daemon cleans up immediately,
-    //           then kill the local server to drop any lingering TizenBrew tunnel.
-    emit!("disconnecting", "Disconnecting from TizenBrew…", 5);
-    if let Ok(cmd) = app.shell().sidecar("sdb") {
-        let _ = cmd.args(["disconnect", &serial]).output().await;
-    }
-    if let Ok(cmd) = app.shell().sidecar("sdb") {
-        let _ = cmd.args(["kill-server"]).output().await;
-    }
+    // This install never starts Samsung's `sdb.exe`: it is unsigned, Windows Smart App Control blocks
+    // it on and off, and QA Tool speaks the SDB protocol itself. That is also why there is no
+    // `sdb disconnect` / `kill-server` first any more — those only released a session that a local
+    // sdb server was holding, and none is started here.
 
-    // Step 2 — Short wait for the TV daemon to finish cleanup
-    emit!("waiting", "Waiting for port to release…", 15);
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-
-    // Step 3 — Match the certificate profile to this TV (see `pick_cert_profile`).
+    // Step 1 — Match the certificate profile to this TV (see `pick_cert_profile`).
     //
-    // Before the connect, not after: the TV's SDB daemon serves one session at a time, and once
-    // the local sdb server holds it every other socket to port 26101 is reset by peer. Reading the
-    // DUID here — the tunnel dropped, the server not yet reconnected — is the one window where it
-    // answers. It also means a certificate that cannot work fails the install before it spends
-    // time connecting and signing.
-    emit!("certificate", "Matching certificate to TV…", 20);
+    // First, before anything holds the TV: its SDB daemon serves one session at a time, and while
+    // another program has it (Device Manager, TizenBrew, an sdb server) every other socket to port
+    // 26101 is reset by peer. Reading the DUID before connecting means a certificate that cannot
+    // work fails the install before it spends time signing.
+    // The bar is a time estimate, not a count of stages: preparing (certificate, connect, repack, sign)
+    // took ~7 s on the PC checked on 2026-12-01, the push is the package size over the speed (the TV
+    // took ~1.5 MB/s; re-measured live once it is sending), and the TV's own install ~4 s.
+    const PREPARE_SECS: f64 = 7.0;
+    const FINISH_SECS: f64 = 4.0;
+    const ASSUMED_SPEED: f64 = 1_500_000.0;
+    let package_bytes = std::fs::metadata(&file_path).map(|m| m.len()).unwrap_or(9_000_000) as f64;
+    let total_est = PREPARE_SECS + package_bytes / ASSUMED_SPEED + FINISH_SECS;
+    let at = move |secs: f64| (secs / total_est * 100.0).clamp(0.0, 99.0) as u8;
+    let eta = move |secs: f64| format!("About {} s left", (total_est - secs).max(1.0).round() as u64);
+
+    emit!("certificate", &eta(0.0), at(0.0));
     let profiles = parse_cert_profiles(&cert_profiles_path(&tizen_studio_path));
     let duid = {
         let s = serial.clone();
@@ -1159,39 +1372,40 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
             .and_then(Result::ok)
     };
     let (cert_profile, note) = pick_cert_profile(cert_profile, duid.as_deref(), &profiles)?;
-    emit!("certificate", &note, 22);
+    log::info!("tizen install: {note}");
+    emit!("certificate", &eta(2.0), at(2.0));
 
-    // Step 4 — Connect fresh via SDB (retry up to 4 times, 1.5 s apart)
-    emit!("connecting", "Connecting with SDB…", 25);
+    // Step 4 — Reach the TV over SDB (retry up to 4 times, 1.5 s apart).
+    //
+    // QA Tool speaks the SDB protocol itself (the same connection the app list and launch use), so
+    // this is a handshake with the TV, not `sdb connect`: Samsung's sdb.exe is unsigned, and Windows
+    // Smart App Control blocks it on many PCs. Nothing here starts it, and no local sdb server holds
+    // the TV's single session afterwards.
+    emit!("connecting", &eta(2.0), at(2.0));
     const MAX_ATTEMPTS: u8 = 4;
     let mut last_err = String::new();
     let mut connected = false;
     for attempt in 1..=MAX_ATTEMPTS {
         if attempt > 1 {
-            let msg = format!("Connecting with SDB… (attempt {attempt}/{MAX_ATTEMPTS})");
-            emit!("connecting", &msg, 25);
+            emit!("connecting", &eta(2.0), at(2.0));
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
-        let out = app.shell().sidecar("sdb")
-            .map_err(|e| Error::new(format!("sdb sidecar: {e}")))?
-            .args(["connect", &serial])
-            .output()
-            .await
-            .map_err(|e| Error::new(format!("sdb connect failed: {e}")))?;
-
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let combined = format!("{stdout}{stderr}");
-        if combined.contains("connected") {
-            connected = true;
-            break;
+        let addr = sdb_serial(&serial);
+        match tokio::task::spawn_blocking(move || sdb_connect(&addr).map(drop)).await {
+            Ok(Ok(())) => {
+                connected = true;
+                break;
+            }
+            Ok(Err(e)) => last_err = e.to_string(),
+            Err(e) => last_err = e.to_string(),
         }
-        last_err = combined;
     }
     if !connected {
-        return Err(Error::new(format!("Could not connect to {serial}: {last_err}")));
+        return Err(Error::new(format!(
+            "Could not connect to {serial}: {last_err}\nIf another program holds the TV (Device Manager, TizenBrew, another sdb), close it and try again."
+        )));
     }
-    emit!("connected", "Connection established", 35);
+    emit!("connected", &eta(3.0), at(3.0));
 
     // Step 5 — Stage (repack, badge the icon) + Sign (building)
     let icon_png = match icon_png_base64.as_deref() {
@@ -1202,7 +1416,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
         ),
         None => None,
     };
-    emit!("building", "Checking package structure…", 42);
+    emit!("building", &eta(4.0), at(4.0));
     let entry = icon_entry.unwrap_or_else(|| "icon.png".to_owned());
     // The one line that says whether the UI actually handed over an environment icon. Without it
     // a badge that never got drawn and a badge that got drawn but not applied look identical.
@@ -1216,7 +1430,7 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     }).await.map_err(|e| Error::new(format!("stage task: {e}")))??;
 
     let work_str = work_path.to_string_lossy().into_owned();
-    emit!("building", "Signing package…", 55);
+    emit!("building", &eta(5.0), at(5.0));
 
     let sign_result = tokio::task::spawn_blocking({
         let wp = work_str.clone();
@@ -1238,39 +1452,295 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
     };
     drop(sign_ok);
 
-    // Step 6 — Install via tizen CLI
-    emit!("installing", "Installing on device…", 68);
-    let serial_d = serial.clone();
-    let install_result = tokio::task::spawn_blocking({
-        let tb = tizen_bin.clone();
-        let wp = work_str.clone();
-        let s  = serial.clone();
-        move || {
-            Command::new(&tb)
-                .args(["install", "-n", &wp, "-s", &s])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-        }
-    }).await.map_err(|e| Error::new(format!("install task: {e}")));
-    // Disconnect regardless of install outcome
-    if let Ok(cmd) = app.shell().sidecar("sdb") {
-        let _ = cmd.args(["disconnect", &serial_d]).output().await;
-    }
+    // Step 6 — Install on the TV, without sdb.exe: what `tizen install` does for a TV, done here.
+    emit!("installing", &eta(PREPARE_SECS), at(PREPARE_SECS));
+    let app_id = wgt_application_id(&work_str).or_else(|_| extract_tizen_app_id(&work_str));
+    let file_name = std::path::Path::new(&file_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "app.wgt".to_owned());
+    let install_result = match app_id {
+        Ok(app_id) => tokio::task::spawn_blocking({
+            let wp = work_str.clone();
+            let s = serial.clone();
+            let channel = on_progress.clone();
+            move || {
+                // While sending, the speed is the one measured so far, so the time left follows the
+                // real connection to this TV, not the assumed one.
+                let started = Instant::now();
+                let mut last = Instant::now() - Duration::from_secs(1);
+                install_on_tv(&s, &wp, &file_name, &app_id, &mut |sent, total| {
+                    if sent != total && last.elapsed() < Duration::from_millis(300) {
+                        return;
+                    }
+                    last = Instant::now();
+                    let spent = started.elapsed().as_secs_f64();
+                    let speed = if sent > 0 && spent > 0.5 { sent as f64 / spent } else { ASSUMED_SPEED };
+                    let left = total.saturating_sub(sent) as f64 / speed + FINISH_SECS;
+                    let done = PREPARE_SECS + spent;
+                    let _ = channel.send(InstallProgress {
+                        step: "installing".to_owned(),
+                        message: format!("About {} s left", left.max(1.0).round() as u64),
+                        percent: (done / (done + left) * 100.0).clamp(0.0, 99.0) as u8,
+                    });
+                })
+            }
+        })
+        .await
+        .map_err(|e| Error::new(format!("install task: {e}")))
+        .and_then(|r| r),
+        Err(e) => Err(e),
+    };
 
     let _ = std::fs::remove_file(&work_path);
 
-    let raw = install_result?
-        .map_err(|e| Error::new(format!("tizen install failed: {e}")))?;
-    let stdout = String::from_utf8_lossy(&raw.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&raw.stderr).into_owned();
-    let combined = format!("{stdout}{stderr}");
+    let combined = install_result?;
+    emit!("done", "Installation complete", 100);
+    Ok(combined)
+}
 
-    if combined.contains("install completed") || combined.contains("successfully installed") {
-        emit!("done", "Installation complete", 100);
-        Ok(combined)
-    } else {
-        Err(Error::new(combined))
+/// The application id a TV install needs: `<tizen:application id="…">` of the package's config.xml
+/// (`kY6012WvBv.FreeTVpreprod`), which is what the Tizen CLI hands to the TV.
+fn wgt_application_id(file_path: &str) -> Result<String, Error> {
+    let xml = wgt_config_xml(file_path)?;
+    regex::Regex::new(r#"<tizen:application[^>]*\bid="([^"]+)""#)
+        .unwrap()
+        .captures(&xml)
+        .map(|c| c[1].trim().to_owned())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::new("config.xml has no <tizen:application id>"))
+}
+
+/// How long the TV may stay silent while it installs. The default shell read gives up after 15 s, and a
+/// slow install would then have been taken for "unknown command" and tried again with the other one.
+const INSTALL_ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Installs a signed WGT on a Samsung TV the way `tizen install -s <tv>` does, over QA Tool's own SDB
+/// connection instead of through Samsung's `sdb.exe` (unsigned, so Windows Smart App Control blocks it
+/// on many PCs, and with it every signed install).
+///
+/// The Tizen CLI (`tizen-new-cli.jar`, `InstallCLICommand` and `SecureCmdVer*`) does two things on a
+/// TV: it pushes the package to `/opt/usr/apps/tmp/`, then runs `0 vd_appinstall <app id> <path>`
+/// (newer firmware: `0 appinstall …`) in the TV's shell, and calls it a success when the TV's answer
+/// has a line with "install completed". This does the same, with the same success test.
+fn install_on_tv(
+    serial: &str,
+    wgt_path: &str,
+    file_name: &str,
+    app_id: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, Error> {
+    // A TV that answers with a failure has given a real answer — the reason (an unsigned package, a
+    // certificate that does not cover this TV: `install failed[118, -12]`) is returned as it is. Only
+    // silence, or a TV that closes the shell on a command it does not know, moves on to the next one.
+    // Checked on a real TV 2026-11-29: `0 vd_appinstall <id> <path>` answers
+    // `app_id[<id>] install start … failed[16]` for a missing package.
+    fn judge(verb: &str, answer: Result<String, Error>, answers: &mut Vec<String>) -> Option<Result<String, Error>> {
+        match answer {
+            Ok(out) if tv_install_succeeded(&out) => Some(Ok(out)),
+            Ok(out) if out.to_lowercase().contains("fail") => Some(Err(Error::new(out))),
+            Ok(out) => {
+                answers.push(format!("{verb}: {}", out.trim()));
+                None
+            }
+            Err(e) => {
+                answers.push(format!("{verb}: {e}"));
+                None
+            }
+        }
+    }
+    let mut answers = Vec::new();
+
+    // The package goes to the CLI's work folder on the TV. A retail TV refuses a push anywhere else
+    // (`/opt/usr/apps/tmp`: "You cannot push files to this path", checked 2026-12-01).
+    let remote_path = format!("/home/owner/share/tmp/sdk_tools/{file_name}");
+    tizen_push_file_with_progress(serial, wgt_path, &remote_path, progress)?;
+
+    // 1. `vd_appinstall <app id> <path>`.
+    let answer = tizen_run_shell_for(serial, &format!("0 vd_appinstall {app_id} {remote_path}"), INSTALL_ANSWER_TIMEOUT);
+    if let Some(done) = judge("vd_appinstall", answer, &mut answers) {
+        return done;
+    }
+
+    // 2. Newer firmware: `appinstall <app id> <file>`, the file named relative to that folder.
+    let answer = tizen_run_shell_for(serial, &format!("0 appinstall {app_id} {file_name}"), INSTALL_ANSWER_TIMEOUT);
+    if let Some(done) = judge("appinstall", answer, &mut answers) {
+        return done;
+    }
+
+    Err(Error::new(format!("The TV did not confirm the install.\n{}", answers.join("\n"))))
+}
+
+/// The Tizen CLI's own test: a line of the TV's answer says "install completed".
+fn tv_install_succeeded(output: &str) -> bool {
+    output.lines().any(|l| l.contains("install completed")) || output.contains("successfully installed")
+}
+
+#[cfg(test)]
+mod tv_install_tests {
+    use super::*;
+
+    /// A stand-in for a TV's SDB daemon on localhost: answers the handshake with `max` as the largest
+    /// packet it accepts, opens `sync:`, acknowledges every packet, rebuilds the file from the sync
+    /// messages, and answers `DONE` the way the real one does. Returns the file and the packet count.
+    fn fake_tv(max: u32, fail_with: Option<&'static str>) -> (String, std::thread::JoinHandle<(Vec<u8>, usize)>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let (cmd, ..) = adb_read_msg(&mut s).unwrap();
+            assert_eq!(cmd, CMD_CNXN);
+            adb_write_msg(&mut s, CMD_CNXN, ADB_VERSION, max, b"device::\0").unwrap();
+            let (cmd, local, _, _) = adb_read_msg(&mut s).unwrap();
+            assert_eq!(cmd, CMD_OPEN);
+            adb_write_msg(&mut s, CMD_OKAY, 77, local, &[]).unwrap();
+            let (mut pending, mut file, mut packets) = (Vec::<u8>::new(), Vec::<u8>::new(), 0usize);
+            'tv: loop {
+                let Ok((cmd, from, _, payload)) = adb_read_msg(&mut s) else { break };
+                if cmd != CMD_WRTE {
+                    continue;
+                }
+                packets += 1;
+                assert!(payload.len() <= max as usize, "a packet bigger than the TV accepts");
+                adb_write_msg(&mut s, CMD_OKAY, 77, from, &[]).unwrap();
+                pending.extend_from_slice(&payload);
+                while pending.len() >= 8 {
+                    let len = u32::from_le_bytes(pending[4..8].try_into().unwrap()) as usize;
+                    match &pending[0..4] {
+                        b"SEND" => {
+                            if pending.len() < 8 + len { break; }
+                            pending.drain(..8 + len);
+                        }
+                        b"DATA" => {
+                            if pending.len() < 8 + len { break; }
+                            file.extend_from_slice(&pending[8..8 + len]);
+                            pending.drain(..8 + len);
+                        }
+                        b"DONE" => {
+                            let reply: Vec<u8> = match fail_with {
+                                None => b"OKAY\0\0\0\0".to_vec(),
+                                Some(why) => [b"FAIL".as_slice(), &(why.len() as u32).to_le_bytes(), why.as_bytes()].concat(),
+                            };
+                            adb_write_msg(&mut s, CMD_WRTE, 77, from, &reply).unwrap();
+                            let _ = adb_read_msg(&mut s); // the client's acknowledgement
+                            break 'tv;
+                        }
+                        other => panic!("unknown sync message {other:?}"),
+                    }
+                }
+            }
+            (file, packets)
+        });
+        (addr, handle)
+    }
+
+    fn scratch_file(len: usize) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("qa-push-{}-{len}.bin", std::process::id()));
+        let data: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    /// Pushes a file to a real TV and prints how long it took — nothing is installed:
+    /// `QA_TV=192.168.50.55:26101 QA_FILE=C:\x.wgt cargo test -p qa-tool live_push_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_push_speed() {
+        let tv = std::env::var("QA_TV").expect("set QA_TV=<ip>:26101");
+        let file = std::env::var("QA_FILE").expect("set QA_FILE=<path of any file>");
+        // Which chunk sizes does this TV take? (QA_CHUNKS=4088,16384,32768,65536)
+        let sizes: Vec<usize> = std::env::var("QA_CHUNKS").unwrap_or_else(|_| "4088,16384,32768,65536".into())
+            .split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        for size in sizes {
+            let started = Instant::now();
+            let mut last = Instant::now();
+            let result = push_file(&tv, &file, "/opt/usr/apps/tmp/qa-speedtest.bin", &mut |sent, total| {
+                if last.elapsed() >= Duration::from_secs(2) || sent == total {
+                    last = Instant::now();
+                    println!("    {:>5.1} of {:.1} MB after {:.1} s", sent as f64 / 1048576.0, total as f64 / 1048576.0, started.elapsed().as_secs_f64());
+                }
+            }, Some(size));
+            match result {
+                Ok(()) => println!("CHUNK {size}: OK in {:.1} s", started.elapsed().as_secs_f64()),
+                Err(e) => println!("CHUNK {size}: FAILED after {:.1} s: {e}", started.elapsed().as_secs_f64()),
+            }
+            std::thread::sleep(Duration::from_secs(3)); // let the TV free its single session
+        }
+    }
+
+    #[test]
+    fn push_uses_the_packet_size_the_tv_allows() {
+        let path = scratch_file(2_000_000);
+        let (addr, tv) = fake_tv(262_044, None);
+        let mut seen = Vec::new();
+        tizen_push_file_with_progress(&addr, path.to_str().unwrap(), "/opt/usr/apps/tmp/x.wgt", &mut |sent, total| seen.push((sent, total)))
+            .unwrap();
+        let (file, packets) = tv.join().unwrap();
+        assert_eq!(file, std::fs::read(&path).unwrap(), "the TV got the same bytes");
+        // 2 MB in 32 KB chunks is 62 DATA packets, plus SEND and DONE — not the ~490 of 4 KB.
+        assert!(packets <= 70, "{packets} packets");
+        assert_eq!(seen.first(), Some(&(0, 2_000_000)));
+        assert_eq!(seen.last(), Some(&(2_000_000, 2_000_000)));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn push_still_works_with_a_tv_that_only_takes_small_packets() {
+        let path = scratch_file(100_000);
+        let (addr, tv) = fake_tv(4096, None);
+        tizen_push_file(&addr, path.to_str().unwrap(), "/opt/usr/apps/tmp/x.wgt").unwrap();
+        let (file, packets) = tv.join().unwrap();
+        assert_eq!(file, std::fs::read(&path).unwrap());
+        assert!(packets >= 24, "{packets} packets");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn push_reports_a_refusal_from_the_tv() {
+        let path = scratch_file(10_000);
+        let (addr, tv) = fake_tv(262_044, Some("No space left on device"));
+        let err = tizen_push_file(&addr, path.to_str().unwrap(), "/opt/usr/apps/tmp/x.wgt").unwrap_err();
+        let _ = tv.join();
+        assert!(err.to_string().contains("No space left on device"), "{err}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn chunk_size_follows_the_tv_and_stays_within_the_protocol() {
+        assert_eq!(sync_chunk(262_044), 32 * 1024 - 8);
+        assert_eq!(sync_chunk(4096), 4088);
+        assert_eq!(sync_chunk(100), 1024);
+    }
+
+    #[test]
+    fn success_is_the_line_the_tizen_cli_looks_for() {
+        assert!(tv_install_succeeded("spend time for wascmd is [1200]ms\npkgid[x] app_id[kY6012WvBv.FreeTV] install completed\n"));
+        assert!(!tv_install_succeeded("install failed[118, -12], reason: Check certificate error\n"));
+        assert!(!tv_install_succeeded(""));
+    }
+
+    /// Against a real TV, without installing anything:
+    /// `QA_TV=192.168.50.55:26101 cargo test -p qa-tool live_tv -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_tv() {
+        let tv = std::env::var("QA_TV").expect("set QA_TV=<ip>:26101");
+        println!("duid: {:?}", read_duid(&tv));
+        for cmd in ["0 getduid", "0 vd_appinstall", "0 appinstall", "0 vd_appinstall X.Y /opt/usr/apps/tmp/none.wgt", "0 appinstall X.Y /opt/usr/apps/tmp/none.wgt"] {
+            println!("--- {cmd}\n{:?}", tizen_run_shell(&tv, cmd));
+        }
+    }
+
+    #[test]
+    fn reads_the_application_id_of_a_package() {
+        use std::io::Write as _;
+        let path = std::env::temp_dir().join(format!("qa-appid-{}.wgt", std::process::id()));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("config.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"<widget id="http://x/y"><tizen:application id="kY6012WvBv.FreeTVpreprod" package="kY6012WvBv"/></widget>"#).unwrap();
+        zip.finish().unwrap();
+        assert_eq!(wgt_application_id(path.to_str().unwrap()).unwrap(), "kY6012WvBv.FreeTVpreprod");
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -1293,15 +1763,58 @@ pub(crate) async fn tizen_read_wgt_info(file_path: String) -> Result<TizenWgtInf
     })
 }
 
-/// Where Tizen Studio installs by default, in the order `tizen_detect_studio` tries them.
+/// The `tizen-studio` folder inside QA Tool's own install folder — where the Windows setup puts
+/// Samsung's tools, so that removing QA Tool removes them too. (`tizen-studio-data`, Samsung's
+/// profiles and logs, is its sibling.)
+///
+/// On Windows it is spelled with the folder's short (8.3) name when it exists: Tizen Studio cannot
+/// run from a path with spaces (`tizen.bat` leaves its classpath unquoted and fails with "The system
+/// cannot find the file C:\Program."), and Program Files always has one. The setup installs it the same
+/// way, so `sdk.info` and everything else inside agree.
+pub(super) fn bundled_studio_dir() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("tizen-studio");
+    #[cfg(windows)]
+    if let Some(short) = short_path(&dir) {
+        return Some(short);
+    }
+    Some(dir.to_string_lossy().into_owned())
+}
+
+/// The Windows short (8.3) spelling of an existing path — `C:\PROGRA~1\QATOOL~1\tizen-studio` —
+/// or `None` when the path does not exist or the drive keeps no short names.
+#[cfg(windows)]
+pub(super) fn short_path(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(long_path: *const u16, short_path: *mut u16, len: u32) -> u32;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: `wide` is NUL-terminated and `buf` is writable for `buf.len()` UTF-16 units.
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    Some(std::ffi::OsString::from_wide(&buf[..len]).to_string_lossy().into_owned())
+}
+
+/// Where Tizen Studio is looked for, in the order `tizen_detect_studio` tries them. On Windows
+/// QA Tool's own folder comes first, so a copy elsewhere never wins over the one the setup installed.
 pub(super) fn studio_candidates(home: &str) -> Vec<String> {
-    vec![
+    let mut list = Vec::new();
+    if cfg!(windows) {
+        list.extend(bundled_studio_dir());
+    }
+    list.extend([
         format!("{home}/tizen-studio"),
         format!("{home}/.local/share/tizen-studio"),
         "/opt/tizen-studio".to_owned(),
-        // The Windows installer's default.
+        // Samsung's own installer's default on Windows; only used when nothing is inside QA Tool.
         r"C:\tizen-studio".to_owned(),
-    ]
+    ]);
+    list
 }
 
 #[tauri::command]
@@ -1330,8 +1843,8 @@ pub(crate) async fn tizen_detect_studio(home_dir: String) -> Result<TizenStudioI
             .find_map(|l| l.strip_prefix("TIZEN_SDK_VERSION=").map(str::to_owned))
             .unwrap_or_else(|| "unknown".to_owned());
 
-        let profiles_path = format!("{home}/tizen-studio-data/profile/profiles.xml");
-        let profiles = parse_cert_profiles(&profiles_path);
+        // The data folder of *this* Tizen Studio — inside QA Tool's folder on Windows, not under home.
+        let profiles = parse_cert_profiles(&cert_profiles_path(path));
 
         return Ok(TizenStudioInfo { path: path.clone(), version, profiles });
     }
@@ -1344,6 +1857,7 @@ pub(crate) async fn tizen_detect_studio(home_dir: String) -> Result<TizenStudioI
 /// Starts one of Tizen Studio's GUI tools. On macOS each one is an `.app` — the bare
 /// `certificate-manager` binary does not exist there, and `bin/device-manager` is a script without
 /// the execute bit — so it goes through `open`. Linux runs the launcher script with bash.
+#[cfg_attr(windows, allow(dead_code))] // Windows starts these tools through `open_studio_java_tool`
 fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str, windows_exe: &str) -> Result<(), Error> {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -1352,7 +1866,6 @@ fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str
     } else if cfg!(target_os = "windows") {
         std::process::Command::new(format!(r"{studio_path}\{windows_exe}"))
     } else {
-            super::adb::adb_is_foreground,
         let mut c = std::process::Command::new("bash");
         c.arg(format!("{studio_path}/{unix_bin}"));
         c
@@ -1368,25 +1881,150 @@ fn open_studio_tool(studio_path: &str, name: &str, mac_app: &str, unix_bin: &str
     Ok(())
 }
 
+/// Starts a Tizen Studio GUI tool on Windows through the studio's own JDK (`jdk\bin\javaw.exe`),
+/// from `work_dir` (relative to the studio folder), instead of through the tool's `.exe` stub.
+///
+/// Both tools are Java programs behind a small unsigned native launcher, and those launchers are what
+/// goes wrong on a PC: Windows Smart App Control blocks an unsigned program it has no reputation for
+/// ("An Application Control policy has blocked this file" — it blocked Certificate Manager's
+/// `eclipse.exe` while letting the same file run an hour before), and Certificate Manager's own
+/// `certificate-manager.exe` is an installer stub that starts nothing. The signed `javaw.exe` is not
+/// affected, and it is all those launchers end up running. javaw is a GUI program, so no console opens.
+#[cfg(windows)]
+async fn open_studio_java_tool(studio_path: &str, name: &str, work_dir: &str, java_args: &[String]) -> Result<(), Error> {
+    let studio = std::path::Path::new(studio_path);
+    let javaw = studio.join(r"jdk\bin\javaw.exe");
+    if !javaw.exists() {
+        return Err(Error::new(format!(
+            "Failed to open {name}: Samsung's Java ({}) is missing. Run the QA Tool setup again to reinstall Samsung's tools.",
+            javaw.display()
+        )));
+    }
+    let dir = studio.join(work_dir);
+    if !dir.exists() {
+        return Err(Error::new(format!(
+            "{name} is not installed ({} is missing). Run the QA Tool setup again to reinstall Samsung's tools.",
+            dir.display()
+        )));
+    }
+    // Start-up flags for Samsung's Java 8: skip bytecode verification of the tool's own jars, compile
+    // with the quick compiler only, and the simplest collector. Measured 2026-11-29: Certificate
+    // Manager's window in 6 s instead of 8-9.6 s. These are desktop tools that run for minutes.
+    const QUICK_START: [&str; 3] = ["-Xverify:none", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC"];
+    let mut child = std::process::Command::new(&javaw)
+        .args(QUICK_START)
+        .args(java_args)
+        .current_dir(&dir)
+        .no_window()
+        .spawn()
+        .map_err(|e| Error::new(format!("Failed to open {name}: {e}")))?;
+
+    // Answer once the tool's window is on screen (a few seconds: it is a Java program), so the UI can
+    // show "Opening…" until then instead of looking as if the click did nothing. A tool that dies
+    // first is reported; one that is still starting after a minute is left to finish on its own.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if has_visible_window(child.id()) {
+            return Ok(());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(Error::new(format!("{name} closed before its window appeared ({status}).")));
+        }
+        if std::time::Instant::now() > deadline {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// Whether the process `pid` has a visible top-level window yet.
+#[cfg(windows)]
+fn has_visible_window(pid: u32) -> bool {
+    type Hwnd = isize;
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(callback: extern "system" fn(Hwnd, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
+    }
+    struct Search {
+        pid: u32,
+        found: bool,
+    }
+    extern "system" fn visit(hwnd: Hwnd, lparam: isize) -> i32 {
+        // SAFETY: `lparam` is the `&mut Search` passed to EnumWindows below, alive for the whole call.
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        let mut owner = 0u32;
+        // SAFETY: plain Win32 calls on a window handle EnumWindows just handed us.
+        let visible = unsafe { GetWindowThreadProcessId(hwnd, &mut owner) != 0 && IsWindowVisible(hwnd) != 0 };
+        if owner == search.pid && visible {
+            search.found = true;
+            return 0; // stop
+        }
+        1
+    }
+    let mut search = Search { pid, found: false };
+    // SAFETY: the callback only touches `search` through the pointer, during this call.
+    unsafe { EnumWindows(visit, &mut search as *mut Search as isize) };
+    search.found
+}
+
+/// The Eclipse launcher jar inside a Certificate Manager folder — its file name carries the build
+/// (`org.eclipse.equinox.launcher_1.4.0.v20161219-1356.jar`), so it is found rather than named.
+#[cfg(windows)]
+fn equinox_launcher_jar(tool_dir: &std::path::Path) -> Option<String> {
+    std::fs::read_dir(tool_dir.join("plugins"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with("org.eclipse.equinox.launcher_") && n.ends_with(".jar"))
+        .map(|n| format!(r"plugins\{n}"))
+}
+
 #[tauri::command]
 pub(crate) async fn tizen_open_certificate_manager(studio_path: String) -> Result<(), Error> {
+    #[cfg(windows)]
+    {
+        let tool_dir = std::path::Path::new(&studio_path).join(r"tools\certificate-manager");
+        let jar = equinox_launcher_jar(&tool_dir).ok_or_else(|| {
+            Error::new(format!(
+                "Certificate Manager is not installed ({} has no Eclipse launcher). Run the QA Tool setup again to reinstall Samsung's tools.",
+                tool_dir.display()
+            ))
+        })?;
+        // The memory flags are the ones its eclipse.ini carries; `--add-modules=ALL-SYSTEM`, also in
+        // that file, is left out on purpose — the studio's Java 8 refuses it and never starts.
+        let args = ["-Dfile.encoding=UTF-8", "-Xms256m", "-Xmx512m", "-jar", &jar].map(String::from);
+        return open_studio_java_tool(&studio_path, "Certificate Manager", r"tools\certificate-manager", &args).await;
+    }
+    #[cfg(not(windows))]
     open_studio_tool(
         &studio_path,
         "Certificate Manager",
         "tools/certificate-manager/certificate-manager.app",
         "tools/certificate-manager/certificate-manager",
-        r"tools\certificate-manager\certificate-manager.exe",
+        "",
     )
 }
 
 #[tauri::command]
-pub(crate) async fn tizen_open_device_manager(studio_path: String) -> Result<(), Error> {
+pub(crate) async fn tizen_open_device_manager<R: Runtime>(app: AppHandle<R>, studio_path: String) -> Result<(), Error> {
+    // Device Manager is built with Visual C++ 2013 and dies with "MSVCR120.dll was not found"
+    // without it. The setup installs the runtime; this covers a PC that lost it.
+    super::tizen_install::ensure_vc_runtime(&app).await?;
+    #[cfg(windows)]
+    {
+        // What device-manager.exe runs: its jar plus the IDE's plugin jars, from its own bin folder.
+        let args = ["-cp", r"device-ui-3.0.jar;..\..\..\ide\plugins\*", "org.tizen.device.manager.Main"].map(String::from);
+        return open_studio_java_tool(&studio_path, "Device Manager", r"tools\device-manager\bin", &args).await;
+    }
+    #[cfg(not(windows))]
     open_studio_tool(
         &studio_path,
         "Device Manager",
         "tools/device-manager/bin/device-manager.app",
         "tools/device-manager/bin/device-manager",
-        r"tools\device-manager\bin\device-manager.exe",
+        "",
     )
 }
 
@@ -1554,6 +2192,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             tizen_open_certificate_manager,
             tizen_open_device_manager,
             super::tizen_prereq::tizen_check_prerequisites,
+            super::tizen_install::tizen_install_studio,
             super::adb::adb_list_devices,
             super::adb::adb_connect,
             super::adb::adb_disconnect,
@@ -1561,6 +2200,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb::adb_get_prop,
             super::adb::adb_launch,
             super::adb::adb_force_stop,
+            super::adb::adb_is_foreground,
             super::adb::adb_uninstall,
             super::adb::adb_screenshot,
             super::adb::adb_install,

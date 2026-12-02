@@ -1,5 +1,5 @@
 import {TizenPrereqCheck, TizenPrerequisites} from '../../../core/services/sdb.service';
-import {fixGuidesFor, osLabel} from './tizen-fix-guides';
+import {fixGuidesFor, osLabel, studioInstallDir} from './tizen-fix-guides';
 
 function check(id: string, status: TizenPrereqCheck['status'] = 'fail'): TizenPrereqCheck {
     return {id, label: id, status, detail: '', hint: status === 'ok' ? null : 'fix'};
@@ -41,6 +41,13 @@ describe('fixGuidesFor', () => {
         expect(sdk.steps.join(' ')).not.toContain('Rosetta');
     });
 
+    it('writes the Windows install for PowerShell, which does not expand %USERPROFILE%', () => {
+        const steps = fixGuidesFor(result([check('studio')], {os: 'windows', arch: 'x86_64'}))[0].steps.join(' ');
+        expect(steps).toContain('in PowerShell: & "$env:USERPROFILE\\Downloads\\web-cli_Tizen_Studio_6.1_windows-64.exe" --accept-license C:\\tizen-studio');
+        expect(steps).not.toContain('%USERPROFILE%');
+        expect(steps).not.toContain('Command Prompt');
+    });
+
     it('installs the CLI from the command line and keeps Certificate Manager as the last, optional step', () => {
         const steps = fixGuidesFor(result([check('studio')], {arch: 'x86_64'}))[0].steps;
         expect(steps.join(' ')).toContain('web-cli_Tizen_Studio_6.1_macos-64.bin --accept-license ~/tizen-studio');
@@ -77,6 +84,16 @@ describe('fixGuidesFor', () => {
             for (const g of fixGuidesFor(result([check(c)]))) expect(g.links.length).toBeGreaterThan(0);
         }
         for (const g of fixGuidesFor(result([check('java')], {studioPath: '/s'}))) expect(g.links.length).toBeGreaterThan(0);
+    });
+});
+
+describe('studioInstallDir', () => {
+    it('is the folder the written steps install into, which is where the app looks', () => {
+        expect(studioInstallDir('windows')).toBe('C:\\tizen-studio');
+        expect(studioInstallDir('macos')).toBe('~/tizen-studio');
+        expect(studioInstallDir('linux')).toBe('~/tizen-studio');
+        const steps = fixGuidesFor(result([check('studio')], {os: 'windows', arch: 'x86_64'}))[0].steps.join(' ');
+        expect(steps).toContain(studioInstallDir('windows'));
     });
 });
 

@@ -41,6 +41,7 @@ libssh-rs = { version = "0.3.6", features = ["vendored"] }
 libssh-rs-sys = "0.2.6"
 flate2 = "1.1.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+if-addrs = "0.13"
 regex = "1.12.2"
 port_check = "0.3.0"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }

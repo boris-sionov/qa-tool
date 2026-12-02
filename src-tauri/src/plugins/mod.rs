@@ -13,6 +13,8 @@ pub mod net_scan;
 pub mod local_file;
 pub mod samsung_tizen;
 pub mod shell;
+pub mod no_window;
+pub mod tizen_install;
 pub mod tizen_prereq;
 pub mod vidaa;
 pub mod vidaa_devtools;

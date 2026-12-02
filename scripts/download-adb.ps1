@@ -26,6 +26,13 @@ $Dst = Join-Path $BinDir "adb-x86_64-pc-windows-msvc.exe"
 
 Copy-Item -Path $Src -Destination $Dst -Force
 
+# adb.exe loads these two DLLs from its own folder. Without them it dies on start with
+# "The code execution cannot proceed because AdbWinApi.dll was not found" (every Android TV and
+# phone screen on Windows). src-tauri/tauri.windows.conf.json ships them next to adb.exe.
+foreach ($Dll in @("AdbWinApi.dll", "AdbWinUsbApi.dll")) {
+    Copy-Item -Path (Join-Path $TmpDir "platform-tools\$Dll") -Destination (Join-Path $BinDir $Dll) -Force
+}
+
 Remove-Item -Recurse -Force $TmpDir
 
 Write-Host ""
