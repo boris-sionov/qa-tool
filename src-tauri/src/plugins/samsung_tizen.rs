@@ -849,6 +849,54 @@ pub(crate) async fn tizen_connect(serial: String) -> Result<String, Error> {
     Ok(format!("Connected to {addr}"))
 }
 
+/// What `tizen_disconnect_all` found: whether an sdb server was running, and the TVs it held.
+#[derive(serde::Serialize)]
+pub(crate) struct DisconnectAll {
+    running: bool,
+    devices: Vec<String>,
+}
+
+/// `sdb disconnect` with no argument, without starting `sdb`: asks the sdb server already running on
+/// this computer (Tizen Studio's, Device Manager's or a leftover one, on port 26099) to drop every
+/// TV it holds, which frees each TV's one SDB session. The answer lists the TVs it held first.
+/// `running: false` means no server was running, so nothing held a TV. QA Tool never starts a
+/// server, since it starts no `sdb.exe` at all (see "Smart App Control" in AGENTS.md).
+#[tauri::command]
+pub(crate) async fn tizen_disconnect_all() -> Result<DisconnectAll, Error> {
+    disconnect_all_at(SocketAddr::from(([127, 0, 0, 1], 26099)))
+}
+
+fn disconnect_all_at(server: SocketAddr) -> Result<DisconnectAll, Error> {
+    let Some(list) = server_request(server, "host:devices")? else {
+        return Ok(DisconnectAll { running: false, devices: vec![] });
+    };
+    // One TV per line, its serial (`ip:26101`) first.
+    let devices = list.lines().filter_map(|l| l.split_whitespace().next()).map(str::to_owned).collect();
+    server_request(server, "host:disconnect:")?; // an empty address means all
+    Ok(DisconnectAll { running: true, devices })
+}
+
+/// One request to the sdb server: four hex digits of length, then the text. It answers `OKAY` or
+/// `FAIL`, four hex digits of length and a body. `None` when nothing listens on `server`.
+fn server_request(server: SocketAddr, request: &str) -> Result<Option<String>, Error> {
+    let Ok(mut stream) = TcpStream::connect_timeout(&server, Duration::from_secs(1)) else {
+        return Ok(None);
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.write_all(format!("{:04x}{request}", request.len()).as_bytes())?;
+    let mut head = [0u8; 8];
+    stream.read_exact(&mut head)?;
+    let len = usize::from_str_radix(&String::from_utf8_lossy(&head[4..]), 16).unwrap_or(0);
+    let mut body = vec![0u8; len];
+    stream.read_exact(&mut body)?;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    if &head[..4] == b"OKAY" {
+        Ok(Some(body))
+    } else {
+        Err(Error::new(format!("The sdb server refused `{request}`: {body}")))
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn tizen_shell(serial: String, command: String) -> Result<String, Error> {
     tizen_run_shell(&serial, &command)
@@ -2173,6 +2221,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
     Builder::new(name)
         .invoke_handler(tauri::generate_handler![
             tizen_connect,
+            tizen_disconnect_all,
             tizen_shell,
             tizen_get_prop,
             tizen_get_device_info,
@@ -2529,6 +2578,52 @@ mod wgt_tests {
 /// `not allowed by ACL` — swallowed by a best-effort `catch`, which made a working feature look
 /// like a broken one for two releases. These tests compare the three lists so the next omission
 /// fails the build instead.
+#[cfg(test)]
+mod disconnect_all_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A server that answers each request with the next of `replies`; returns its address and the requests it got.
+    fn fake_server(replies: Vec<&'static str>) -> (SocketAddr, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            replies.into_iter().map(|reply| {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut len = [0u8; 4];
+                conn.read_exact(&mut len).unwrap();
+                let mut request = vec![0u8; usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap()];
+                conn.read_exact(&mut request).unwrap();
+                conn.write_all(reply.as_bytes()).unwrap();
+                String::from_utf8(request).unwrap()
+            }).collect()
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn lists_the_tvs_then_disconnects_all() {
+        let (addr, server) = fake_server(vec!["OKAY0036192.168.50.180:26101\tdevice\tTV\n10.0.0.5:26101\toffline\n", "OKAY0000"]);
+        let done = disconnect_all_at(addr).unwrap();
+        assert!(done.running);
+        assert_eq!(done.devices, ["192.168.50.180:26101", "10.0.0.5:26101"]);
+        assert_eq!(server.join().unwrap(), ["host:devices", "host:disconnect:"]);
+    }
+
+    #[test]
+    fn no_server_means_nothing_was_connected() {
+        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap(); // closed again at once
+        let done = disconnect_all_at(addr).unwrap();
+        assert!(!done.running && done.devices.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_is_an_error() {
+        let (addr, _server) = fake_server(vec!["FAIL0004nope"]);
+        assert!(disconnect_all_at(addr).is_err());
+    }
+}
+
 #[cfg(test)]
 mod acl_tests {
     /// Command names inside this plugin's `generate_handler![...]`.

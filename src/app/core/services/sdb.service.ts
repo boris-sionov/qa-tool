@@ -129,6 +129,14 @@ export class SdbService implements DeviceProvider {
         // Native TCP connections are stateless per-command — nothing to close
     }
 
+    /**
+     * `sdb disconnect` for every TV, through the sdb server already running on this computer (none
+     * is started). `devices` are the TVs it held before; `running: false` means no server ran.
+     */
+    disconnectAll(): Promise<{running: boolean, devices: string[]}> {
+        return invoke<{running: boolean, devices: string[]}>('plugin:adb-manager|tizen_disconnect_all');
+    }
+
     async listConnectedDevices(): Promise<PlatformDevice[]> {
         // Native mode: connectivity is verified per-command; no persistent session list
         return [];
