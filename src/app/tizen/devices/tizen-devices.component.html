@@ -14,6 +14,11 @@
         <i class="bi" [class.bi-clipboard-check]="!requirements.missing" [class.bi-exclamation-triangle-fill]="requirements.missing"></i>
         <span>Requirements</span>
       </button>
+      <button class="requirements-btn" type="button" [disabled]="busy" (click)="disconnectAll()"
+              title="sdb disconnect: release every TV that an sdb server on this computer is holding">
+        <i class="bi bi-plug"></i>
+        <span>Disconnect All</span>
+      </button>
       <button class="requirements-btn" type="button" (click)="openScan()">
         <i class="bi bi-wifi"></i>
         <span>Scan Devices</span>

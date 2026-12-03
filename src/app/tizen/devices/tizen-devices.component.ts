@@ -1,6 +1,7 @@
 import {Component, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {noop} from 'rxjs';
+import {extractMessage} from '../../core/utils/error.utils';
 import {SdbService} from '../../core/services/sdb.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {tizenSerial, TizenDevice, TizenStateService} from '../tizen-state.service';
@@ -26,6 +27,24 @@ export class TizenDevicesComponent implements OnInit {
 
     ngOnInit(): void {
         this.devices = this.state.getSavedDevices();
+    }
+
+    /** `sdb disconnect`: frees every TV a local sdb server holds, and says which ones that were. */
+    async disconnectAll(): Promise<void> {
+        this.busy = true;
+        try {
+            const {running, devices} = await this.sdb.disconnectAll();
+            const message = !running ? 'No sdb server is running on this computer, so nothing was holding a TV.'
+                : devices.length === 0 ? 'The sdb server was running but holding no TV.'
+                : `Disconnected ${devices.length} ${devices.length === 1 ? 'device' : 'devices'}:\n${devices.join('\n')}`;
+            MessageDialogComponent.open(this.modalService, {title: 'Disconnect All', message, positive: 'Close'});
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to disconnect', message: extractMessage(e, 'Failed to disconnect'), positive: 'Close',
+            });
+        } finally {
+            this.busy = false;
+        }
     }
 
     openAddWizard(): void {

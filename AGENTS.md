@@ -799,6 +799,18 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   `ro.build.characteristics` has `tv`, so a Wi-Fi phone stays out), then runs `scan()`. USB phones,
   mDNS serials (`adb-…._adb-tls-connect._tcp`) and TVs waiting for Allow are not picked up.
 
+#### Disconnect All (Samsung Manage page)
+
+The **Disconnect All** button is `sdb disconnect` with no address, **without starting `sdb`**:
+`tizen_disconnect_all` talks to the sdb server already running on this computer (Tizen Studio's,
+Device Manager's or a leftover one, `127.0.0.1:26099`) — four hex digits of length, then
+`host:devices` (the TVs it holds) and `host:disconnect:` (empty address = all). That frees each TV's
+one SDB session. The dialog lists the TVs that were held. With no server listening it says so; it
+never starts one, so the "QA Tool starts no `sdb.exe`" rule still holds. Checked on 2026-12-02
+against the bundled `sdb` 4.2.36 server with no TV attached (`host:devices` answers `OKAY0000`,
+`host:disconnect:` answers `OKAY0000`); the list format with a TV connected is **not observed**, so
+the parser only takes the first word of each line.
+
 #### Info Page (Samsung)
 
 Same cards as Android TV (`tizen-info.component.*`, the stylesheet is Android's): Device Name, **Model**
