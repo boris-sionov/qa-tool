@@ -125,8 +125,9 @@ export class SdbService implements DeviceProvider {
         return invoke<string>('plugin:adb-manager|tizen_connect', {serial});
     }
 
-    async disconnect(_serial: string): Promise<void> {
-        // Native TCP connections are stateless per-command — nothing to close
+    /** `sdb disconnect <serial>` on a server already running on this computer; our own TCP calls hold nothing. */
+    async disconnect(serial: string): Promise<void> {
+        return invoke<void>('plugin:adb-manager|tizen_disconnect', {serial});
     }
 
     /**

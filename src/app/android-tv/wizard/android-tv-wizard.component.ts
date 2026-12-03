@@ -14,22 +14,19 @@ const DEFAULT_PORT = 5555;
 export class AndroidTvWizardComponent implements AfterViewInit {
     @ViewChild('wizardBody') wizardBody?: ElementRef<HTMLDivElement>;
 
-    editMode = false;
     skipSetupGuide = false;
     currentStep: 1 | 2 = 1;
     scrolledToBottom = false;
 
     name = '';
     ip = '';
-    /** The address the TV had when the edit opened; unchanged means a rename, which needs no connection. */
-    editIp = '';
     connecting = false;
     error: string | null = null;
     /** Set while the TV shows its "Allow USB debugging?" prompt for this computer. */
     awaitingApproval: SavedDevice | null = null;
 
     ngOnInit(): void {
-        if (this.editMode || this.shouldSkipGuide()) {
+        if (this.shouldSkipGuide()) {
             this.currentStep = 2;
         }
         this.skipSetupGuide = this.shouldSkipGuide();
@@ -99,10 +96,6 @@ export class AndroidTvWizardComponent implements AfterViewInit {
         return this.awaitingApproval ? deviceSerial(this.awaitingApproval) : '';
     }
 
-    get renameOnly(): boolean {
-        return this.editMode && this.ip.trim() === this.editIp;
-    }
-
     get canSubmit(): boolean {
         return !!this.name.trim() && !!this.ip.trim() && !this.connecting;
     }
@@ -111,14 +104,6 @@ export class AndroidTvWizardComponent implements AfterViewInit {
         if (!this.canSubmit) return;
         const name = this.name.trim();
         const ip = this.ip.trim();
-        if (this.renameOnly) {
-            const device: SavedDevice = {name, ip, port: DEFAULT_PORT};
-            this.state.saveDevice(device);
-            // Keep an open TV open, under its new name.
-            if (this.state.selected$.value?.ip === ip) this.state.select(device);
-            this.modal.close(device);
-            return;
-        }
         this.connecting = true;
         this.error = null;
         try {

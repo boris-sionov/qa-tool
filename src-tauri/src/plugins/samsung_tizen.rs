@@ -866,6 +866,14 @@ pub(crate) async fn tizen_disconnect_all() -> Result<DisconnectAll, Error> {
     disconnect_all_at(SocketAddr::from(([127, 0, 0, 1], 26099)))
 }
 
+/// `sdb disconnect <serial>` through the sdb server already running (none is started): frees that one
+/// TV's SDB session. A refusal or no server means the TV was not held, so it is free either way.
+#[tauri::command]
+pub(crate) async fn tizen_disconnect(serial: String) -> Result<(), Error> {
+    let _ = server_request(SocketAddr::from(([127, 0, 0, 1], 26099)), &format!("host:disconnect:{serial}"));
+    Ok(())
+}
+
 fn disconnect_all_at(server: SocketAddr) -> Result<DisconnectAll, Error> {
     let Some(list) = server_request(server, "host:devices")? else {
         return Ok(DisconnectAll { running: false, devices: vec![] });
@@ -2221,6 +2229,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
     Builder::new(name)
         .invoke_handler(tauri::generate_handler![
             tizen_connect,
+            tizen_disconnect,
             tizen_disconnect_all,
             tizen_shell,
             tizen_get_prop,

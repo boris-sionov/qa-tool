@@ -32,7 +32,7 @@
     @if (!serial) {
       <app-device-picker kicker="Samsung" [devices]="pickerDevices" (pick)="pick($event)"></app-device-picker>
     } @else if (appsError) {
-      <app-error-card title="Unable to get installed apps" [error]="appsError" (retry)="loadApps(true)">
+      <app-error-card title="Unable to get installed apps" [error]="appsError" [check]="checkConnection" (retry)="loadApps(true)">
       </app-error-card>
     } @else if (loadingApps || apps === null) {
       <app-loading-card></app-loading-card>

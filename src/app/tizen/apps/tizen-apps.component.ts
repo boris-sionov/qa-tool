@@ -4,6 +4,7 @@ import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {Subscription} from 'rxjs';
 import {open as openUrl} from '@tauri-apps/plugin-shell';
+import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {SdbAppInfo, SdbService, WgtIcon} from '../../core/services/sdb.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {ProgressDialogComponent} from '../../shared/components/progress-dialog/progress-dialog.component';
@@ -61,7 +62,11 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         return !!this.serial && !this.certProfile && !this.certBannerDismissed;
     }
 
-    constructor(private sdb: SdbService, public state: TizenStateService, private modalService: NgbModal) {}
+    constructor(private sdb: SdbService, public state: TizenStateService, private modalService: NgbModal,
+                private checks: ConnectionCheckService) {}
+
+    /** The error card's **Check connection**. */
+    readonly checkConnection = () => this.checks.tizen(this.selected!);
 
     ngOnInit(): void {
         this.devices = this.state.getSavedDevices();

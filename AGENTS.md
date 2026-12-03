@@ -456,8 +456,37 @@ TV's detail that Apps and Info wait on (they load only once it says `connected`;
 TV is showing its "Allow USB debugging?" prompt). `choose(device)` is a row click: pick it, or re-check it
 when it is already picked.
 
-`<app-device-list>` (`shared/components/device-list/`) is the card list used by the Manage pages (name,
-address, status badge, per-card Edit / Remove). Do not use it for picking. Editing a TV without changing its address only renames it: no `adb connect`, so a disconnected TV can be renamed (`renameOnly` in the wizard).
+**Manage pages (Samsung, Android TV, LG) are one layout**, built from two shared components; do not give a
+platform its own header or cards:
+- `<app-manage-header>` (`shared/components/manage-header/`): title, "N devices saved", one primary
+  **Add new device**, **Scan devices** beside it, and a **⋯ menu** (`[menu]` items `{key,label,icon,danger?,warn?,disabled?}`)
+  for the rest (Samsung Requirements and Disconnect all; Android and LG Disconnect all and Delete all). It only
+  emits `action` with a key; the page's `act(key)` does the work and `[busy]` says which key shows its spinner.
+- `<app-device-list>` (`shared/components/device-list/`): one compact row per saved device — status dot, name,
+  address. **A click on a row opens the device** (`openDevice`: select it, go to `/<platform>/apps`, as the Home
+  stage does). On hover a row shows Edit (the one `EditDeviceComponent` dialog), Disconnect and Delete; they never
+  open the device. There is no inline editing (tried on 2026-12-03 and dropped: Edit stays the regular dialog).
+  Without `[statuses]` the list probes each port (`ReachabilityService`), so the dot means
+  "the port answers"; Android TV passes adb's states. Do not use it for picking (that is `<app-device-picker>`).
+
+**Check connection** (`ConnectionCheckService`, `core/services/connection-check.service.ts`) answers "are we really
+connected to this TV?" with a verdict (`ok`, title, and why not), per platform, using each platform's own protocol rather
+than a port probe: LG runs `echo ok` over SSH (port check first, 10 s cap, key/passphrase refusals named), Samsung does
+the SDB CNXN handshake (`sdb.connect`; a refusal names the other programs that may hold the TV's one session), Android TV
+asks adb what it holds (`liveStates`) and never runs `adb connect`. It is on the Manage rows (hover, pulse icon, result in a
+dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the three Apps pages).
+A check from a Manage row also sets that row's status dot (`DeviceListComponent.mark`, verdict `status`: green, hollow, or amber
+for Allow); it stays until the list's `statuses` change (a new scan) or the device set changes.
+LG and Samsung must connect to find out, so a successful LG check leaves its SSH session in the pool.
+
+**Edit is one dialog for every platform**, `EditDeviceComponent` (`shared/components/edit-device/`), in the
+look of the add wizards: everything the device was saved with is filled in and changeable, and usually only the
+address changes. It needs no connection to save (a TV that is off can be re-addressed), checks the address is
+IPv4 and not another saved device's, and the state services' `replaceDevice(old, next)` swaps the entry in place,
+so a new address leaves no copy behind and a picked TV stays picked. Samsung adds a **Signing certificate**
+button that opens the certificate step; the certificate is otherwise left as it was. LG puts its own
+`DeviceEditorComponent` (name, address, passphrase) inside the same dialog, which still fetches the TV's key.
+Do not add another edit UI to a platform.
 
 ### Device Picker
 

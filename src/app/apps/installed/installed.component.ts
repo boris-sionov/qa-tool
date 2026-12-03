@@ -1,4 +1,5 @@
 import {Component, Host, Input, NgZone, OnDestroy} from '@angular/core';
+import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {AppsComponent} from '../apps.component';
 import {Device, PackageInfo, PackageSource} from "../../types";
 import {Observable, Subscription} from "rxjs";
@@ -37,7 +38,11 @@ export class InstalledComponent implements OnDestroy {
         private ngZone: NgZone,
         private lgHostedVersion: LgHostedAppVersionService,
         private appManager: AppManagerService,
+        private checks: ConnectionCheckService,
     ) {}
+
+    /** The error card's **Check connection**. */
+    readonly checkConnection = () => this.checks.lg(this.parent.device!);
 
     @Input()
     set installed$(value: Observable<PackageInfo[] | null> | undefined) {

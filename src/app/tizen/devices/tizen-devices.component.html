@@ -1,78 +1,22 @@
 <div class="devices-page">
-  <div class="devices-hero">
-    <div class="hero-content">
-      <div class="hero-avatar samsung-avatar">
-        <span>S</span>
-      </div>
-      <div class="hero-text">
-        <h1 class="hero-title">Samsung Tizen Devices</h1>
-        <p class="hero-subtitle">{{ devices.length }} {{ devices.length === 1 ? 'device' : 'devices' }} saved</p>
-      </div>
-      <button class="requirements-btn" type="button" (click)="requirements.open()"
-              [class.missing]="requirements.missing"
-              [title]="requirements.missing ? 'Something Samsung needs is missing on this computer — show what' : 'Check that this computer has what Samsung needs'">
-        <i class="bi" [class.bi-clipboard-check]="!requirements.missing" [class.bi-exclamation-triangle-fill]="requirements.missing"></i>
-        <span>Requirements</span>
-      </button>
-      <button class="requirements-btn" type="button" [disabled]="busy" (click)="disconnectAll()"
-              title="sdb disconnect: release every TV that an sdb server on this computer is holding">
-        <i class="bi bi-plug"></i>
-        <span>Disconnect All</span>
-      </button>
-      <button class="requirements-btn" type="button" (click)="openScan()">
-        <i class="bi bi-wifi"></i>
-        <span>Scan Devices</span>
-      </button>
-      <button class="add-device-btn" (click)="openAddWizard()">
-        <i class="bi bi-plus-lg"></i>
-        <span>Add New Device</span>
-      </button>
-    </div>
-  </div>
+  <app-manage-header title="Samsung Tizen Devices" [busy]="busyBtn" (action)="act($event)"
+                     [subtitle]="devices.length + (devices.length === 1 ? ' device saved' : ' devices saved')"
+                     [menu]="[
+                       {key: 'requirements', label: 'Requirements', icon: requirements.missing ? 'bi-exclamation-triangle-fill' : 'bi-clipboard-check',
+                        warn: requirements.missing,
+                        title: requirements.missing ? 'Something Samsung needs is missing on this computer — show what' : 'Check that this computer has what Samsung needs'},
+                       {key: 'disconnect', label: 'Disconnect all', icon: 'bi-plug', disabled: busy,
+                        title: 'sdb disconnect: release every TV that an sdb server on this computer is holding'}
+                     ]"></app-manage-header>
 
-  <div class="devices-section">
-    <h5 class="section-title">
-      <i class="bi bi-collection-fill"></i>
-      Saved Devices
-    </h5>
-
-    @if (devices.length === 0) {
-      <app-empty-state (add)="openAddWizard()"></app-empty-state>
-    } @else {
-      <div class="devices-grid">
-        @for (dev of devices; track dev.ip + ':' + dev.port) {
-          <div class="device-card" [class.selected]="isSelected(dev)">
-            <div class="device-card-header">
-              <div class="device-icon" [class.active]="isSelected(dev)">
-                <span>S</span>
-              </div>
-              @if (isSelected(dev)) {
-                <span class="status-badge active">
-                  <i class="bi bi-check-circle-fill"></i>
-                  Selected
-                </span>
-              }
-            </div>
-            <div class="device-card-body">
-              <h4 class="device-name">{{ dev.name }}</h4>
-              <div class="device-info">
-                <i class="bi bi-router"></i>
-                <span>{{ dev.ip }}</span>
-              </div>
-            </div>
-            <div class="device-card-actions">
-              <button class="device-btn primary" (click)="editDevice(dev)">
-                <i class="bi bi-pencil-fill"></i> Edit
-              </button>
-              <button class="device-btn danger" (click)="removeDevice(dev)">
-                <i class="bi bi-trash"></i>
-              </button>
-            </div>
-          </div>
-        }
-      </div>
-    }
-  </div>
-
-
+  @if (devices.length === 0) {
+    <app-empty-state (add)="openAddWizard()"></app-empty-state>
+  } @else {
+    <app-device-list [devices]="devices" [selected]="selectedSerial" [busy]="busyBtn"
+                     disconnectTitle="Disconnect: free this TV's SDB session"
+                     (pick)="openDevice($any($event))" (edit)="editDevice($any($event))"
+                     (check)="act('check-one:' + $event.ip, $any($event))"
+                     (disconnect)="act('disconnect-one:' + $event.ip, $any($event))"
+                     (remove)="act('remove-one:' + $event.ip, $any($event))"></app-device-list>
+  }
 </div>

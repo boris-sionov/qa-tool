@@ -107,6 +107,7 @@ fn main() {
                     "firebase_releases",
                     "firebase_fetch",
                     "tizen_connect",
+                    "tizen_disconnect",
                     "tizen_disconnect_all",
                     "tizen_get_prop",
                     "tizen_install",

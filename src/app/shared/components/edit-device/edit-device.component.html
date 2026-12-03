@@ -1,0 +1,81 @@
+<div class="wizard-modal">
+  <div class="wizard-header">
+    <div class="header-text">
+      <h5 class="wizard-title">{{ title }}</h5>
+    </div>
+    <button class="close-btn" (click)="modal.dismiss()" aria-label="Close">
+      <i class="bi bi-x-lg"></i>
+    </button>
+  </div>
+
+  <div class="wizard-body">
+    <div class="form-content">
+      <div class="form-header">
+        <div class="form-icon">
+          <i class="bi bi-pencil-fill"></i>
+        </div>
+        <div>
+          <h3 class="form-title">{{ name }}</h3>
+          <p class="form-subtitle">Everything is saved as it was. Usually only the IP address needs a change.</p>
+        </div>
+      </div>
+
+      @if (lgDevice) {
+        <app-device-editor [name]="lgDevice.name" [username]="lgDevice.username" [auth]="deviceAuth"
+                           [port]="lgDevice.port" [host]="lgDevice.host" [description]="lgDevice.description">
+        </app-device-editor>
+      } @else {
+        <div class="form-grid">
+          <div class="form-field">
+            <label class="form-field-label">Device Name</label>
+            <div class="input-wrapper">
+              <i class="bi bi-tag input-icon"></i>
+              <input class="modern-input" type="text" [(ngModel)]="name" (keydown.enter)="submit()">
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-field-label">IP Address</label>
+            <div class="input-wrapper">
+              <i class="bi bi-router input-icon"></i>
+              <input class="modern-input" type="text" placeholder="192.168.1.100" [(ngModel)]="ip" (keydown.enter)="submit()">
+            </div>
+            @if (ip.trim() && !ipValid) {
+              <div class="field-hint">That is not an IPv4 address.</div>
+            } @else if (ipTaken) {
+              <div class="field-hint">Another saved device already uses this address.</div>
+            }
+          </div>
+        </div>
+      }
+
+      @if (error) {
+        <div class="error-banner">
+          <i class="bi bi-exclamation-triangle-fill"></i>
+          <span>{{ error }}</span>
+        </div>
+      }
+    </div>
+  </div>
+
+  <div class="wizard-footer">
+    @if (extra) {
+      <button class="wizard-btn secondary" type="button" [disabled]="saving" (click)="extra.run()">
+        <i class="bi" [ngClass]="extra.icon"></i>
+        <span>{{ extra.label }}</span>
+      </button>
+    }
+    <button class="wizard-btn secondary ms-auto" type="button" [disabled]="saving" (click)="modal.dismiss()">
+      <span>Cancel</span>
+    </button>
+    <button class="wizard-btn primary" type="button" [disabled]="saving || (!lgDevice && !valid)" (click)="submit()">
+      @if (saving) {
+        <app-spinner size="sm" tone="inherit"></app-spinner>
+        <span>Saving...</span>
+      } @else {
+        <i class="bi bi-check-lg"></i>
+        <span>Save</span>
+      }
+    </button>
+  </div>
+</div>

@@ -43,6 +43,7 @@ permissions = [
   "allow-firebase-releases",
   "allow-firebase-fetch",
   "allow-tizen-connect",
+  "allow-tizen-disconnect",
   "allow-tizen-disconnect-all",
   "allow-tizen-get-prop",
   "allow-tizen-install",

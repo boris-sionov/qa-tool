@@ -16,6 +16,7 @@ import {FirebaseBuildsComponent} from './library/firebase-builds.component';
 import {AndroidTvLogsComponent} from './logs/android-tv-logs.component';
 import {CollectLogsComponent} from './logs/collect-logs.component';
 import {DeviceListComponent} from '../shared/components/device-list/device-list.component';
+import {ManageHeaderComponent} from '../shared/components/manage-header/manage-header.component';
 import {AdbApprovalComponent} from './approval/adb-approval.component';
 
 const routes: Routes = [
@@ -48,6 +49,7 @@ const routes: Routes = [
     imports: [
         PlatformRailComponent,
         DeviceListComponent,
+        ManageHeaderComponent,
         CommonModule,
         FormsModule,
         SharedModule,
