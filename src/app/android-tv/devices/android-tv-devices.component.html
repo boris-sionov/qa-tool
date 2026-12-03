@@ -1,54 +1,20 @@
 <div class="devices-page">
-  <!-- Hero Header -->
-  <div class="devices-hero">
-    <div class="hero-content">
-      <div class="hero-avatar">
-        <i class="bi bi-hdd-network-fill"></i>
-      </div>
-      <div class="hero-text">
-        <h1 class="hero-title">Manage Devices</h1>
-        <p class="hero-subtitle">
-          {{ devices.length }} {{ devices.length === 1 ? 'device' : 'devices' }} saved
-        </p>
-      </div>
-      <button class="add-device-btn scan" (click)="openScan()">
-        <i class="bi bi-wifi"></i>
-        <span>Scan Devices</span>
-      </button>
-      @if (devices.length > 0) {
-        <button class="add-device-btn danger" (click)="removeAll()">
-          <i class="bi bi-trash"></i>
-          <span>Delete All</span>
-        </button>
-      }
-      <button class="add-device-btn" (click)="openAddWizard()">
-        <i class="bi bi-plus-lg"></i>
-        <span>Add New Device</span>
-      </button>
-    </div>
-  </div>
+  <app-manage-header title="Android TV Devices" [busy]="busyBtn" (action)="act($event)"
+                     [subtitle]="devices.length + (devices.length === 1 ? ' device saved' : ' devices saved')"
+                     [menu]="[
+                       {key: 'disconnect', label: 'Disconnect all', icon: 'bi-plug', disabled: devices.length === 0,
+                        title: 'adb disconnect: drop the connection to every saved TV'},
+                       {key: 'delete', label: 'Delete all', icon: 'bi-trash', danger: true, disabled: devices.length === 0}
+                     ]"></app-manage-header>
 
-  <!-- Saved Devices Section -->
-  <div class="devices-section">
-    <h5 class="section-title">
-      <i class="bi bi-collection-fill"></i>
-      Saved Devices
-    </h5>
-
-    @if (devices.length === 0) {
-      <app-empty-state (add)="openAddWizard()"></app-empty-state>
-    } @else {
-      <app-device-list [devices]="devices" [statuses]="(state.statuses$ | async) ?? {}" [selected]="selectedSerial"
-                       [actions]="actions" (pick)="state.choose($event)"></app-device-list>
-      <ng-template #actions let-dev>
-        <button class="device-btn primary" (click)="editDevice(dev)">
-          <i class="bi bi-pencil-fill"></i>
-          Edit
-        </button>
-        <button class="device-btn danger" (click)="removeDevice(dev)">
-          <i class="bi bi-trash"></i>
-        </button>
-      </ng-template>
-    }
-  </div>
+  @if (devices.length === 0) {
+    <app-empty-state (add)="openAddWizard()"></app-empty-state>
+  } @else {
+    <app-device-list [devices]="devices" [statuses]="(state.statuses$ | async) ?? {}" [selected]="selectedSerial"
+                     [busy]="busyBtn" disconnectTitle="Disconnect adb from this TV"
+                     (pick)="openDevice($any($event))" (edit)="editDevice($any($event))"
+                     (check)="act('check-one:' + $event.ip, $any($event))"
+                     (disconnect)="act('disconnect-one:' + $event.ip, $any($event))"
+                     (remove)="act('remove-one:' + $event.ip, $any($event))"></app-device-list>
+  }
 </div>

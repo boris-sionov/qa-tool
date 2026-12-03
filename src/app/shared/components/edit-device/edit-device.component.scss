@@ -1,0 +1,8 @@
+// Same look as the Android TV add wizard: its stylesheet pulls in the shared wizard one.
+@import "../../../android-tv/wizard/android-tv-wizard.component";
+
+.field-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #FF6B6B;
+}

@@ -64,6 +64,16 @@ export class TizenStateService {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
     }
 
+    /** Edit in place: `next` takes `old`'s spot, so a new address leaves no copy behind, and stays picked if `old` was. */
+    replaceDevice(old: TizenDevice, next: TizenDevice): void {
+        const same = (d: TizenDevice) => d.ip === old.ip && d.port === old.port;
+        const list = this.getSavedDevices();
+        const idx = list.findIndex(same);
+        if (idx >= 0) list[idx] = next; else list.push(next);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+        if (this.selected$.value && same(this.selected$.value)) this.select(next);
+    }
+
     removeDevice(device: TizenDevice): void {
         const list = this.getSavedDevices().filter(d => !(d.ip === device.ip && d.port === device.port));
         localStorage.setItem(STORAGE_KEY, JSON.stringify(list));

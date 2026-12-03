@@ -213,6 +213,16 @@ export class AdbStateService {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
     }
 
+    /** Edit in place: `next` takes `old`'s spot (keeping what else was saved, like when it last connected), so a new address leaves no copy behind, and stays picked if `old` was. */
+    replaceDevice(old: SavedDevice, next: SavedDevice): void {
+        const same = (d: SavedDevice) => d.ip === old.ip && d.port === old.port;
+        const list = this.getSavedDevices();
+        const idx = list.findIndex(same);
+        if (idx >= 0) list[idx] = {...list[idx], ...next}; else list.push(next);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+        if (this.selected$.value && same(this.selected$.value)) this.select(next);
+    }
+
     removeDevice(device: SavedDevice): void {
         const list = this.getSavedDevices().filter(
             d => !(d.ip === device.ip && d.port === device.port)

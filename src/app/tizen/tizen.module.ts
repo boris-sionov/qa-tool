@@ -8,6 +8,8 @@ import {PlatformRailComponent} from '../shared/components/platform-rail/platform
 import {SharedModule} from '../shared/shared.module';
 import {TizenAppsComponent} from './apps/tizen-apps.component';
 import {TizenDevicesComponent} from './devices/tizen-devices.component';
+import {DeviceListComponent} from '../shared/components/device-list/device-list.component';
+import {ManageHeaderComponent} from '../shared/components/manage-header/manage-header.component';
 import {TizenInfoComponent} from './info/tizen-info.component';
 import {TizenRemoteDialogComponent} from './remote-dialog/tizen-remote-dialog.component';
 import {TizenComponent} from './tizen.component';
@@ -37,6 +39,8 @@ const routes: Routes = [
     ],
     imports: [
         PlatformRailComponent,
+        DeviceListComponent,
+        ManageHeaderComponent,
         CommonModule,
         FormsModule,
         SharedModule,

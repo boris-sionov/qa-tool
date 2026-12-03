@@ -18,13 +18,13 @@
 
   <div class="p-4 flex-fill overflow-auto">
     @if (connection.status === 'failed') {
-      <app-error-card [title]="'Cannot connect to ' + connection.device.name" [error]="connectionError!" (retry)="retry()">
+      <app-error-card [title]="'Cannot connect to ' + connection.device.name" [error]="connectionError!" [check]="checkConnection" (retry)="retry()">
       </app-error-card>
     } @else if (connection.status === 'unauthorized') {
       <app-adb-approval [serial]="serial!" [deviceName]="connection.device.name"
                         (approved)="state.checkConnection()"></app-adb-approval>
     } @else if (packagesError) {
-      <app-error-card title="Unable to get installed apps" [error]="packagesError" (retry)="retry()">
+      <app-error-card title="Unable to get installed apps" [error]="packagesError" [check]="checkConnection" (retry)="retry()">
       </app-error-card>
     } @else if (!serial) {
       <app-device-picker kicker="Android TV" [devices]="pickerDevices" [statuses]="(state.statuses$ | async) ?? {}"

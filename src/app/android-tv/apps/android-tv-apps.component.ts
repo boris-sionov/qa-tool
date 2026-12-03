@@ -3,6 +3,7 @@ import {AppConfig} from '../../../environments/environment';
 import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {noop, Subscription} from 'rxjs';
+import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {AdbService, AdbPackageInfo} from '../../core/services/adb.service';
 import {AdbConnection, AdbStateService, deviceSerial, SavedDevice} from '../adb-state.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
@@ -40,7 +41,11 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     private sub?: Subscription;
     private iconPaths = new Map<string, string>();
 
-    constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal) {}
+    constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal,
+                private checks: ConnectionCheckService) {}
+
+    /** The error card's **Check connection**. */
+    readonly checkConnection = () => this.checks.androidTv(this.selected!);
 
     /** The whole-TV log collector: clears the log, streams it live and saves it when QA is done. */
     collectLogs(): void {

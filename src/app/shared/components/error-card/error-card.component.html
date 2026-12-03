@@ -1,13 +1,26 @@
-<div class="card m-2">
-  <div class="card-body">
-    @if (title) {
-      <h5 class="card-title">{{ title }}</h5>
+<div class="error-card" role="alert">
+  <div class="error-icon"><i class="bi bi-exclamation-triangle-fill"></i></div>
+  @if (title) {
+    <h4 class="error-title">{{ title }}</h4>
+  }
+  <p class="error-text">{{ error.message }}</p>
+  @let details = $any(error).details;
+  @if (details) {
+    <pre class="error-details">{{ details }}</pre>
+  }
+  @if (verdict) {
+    <p class="verdict" [class.ok]="verdict.ok"><b>{{ verdict.title }}.</b> {{ verdict.detail }}</p>
+  }
+  <div class="error-actions">
+    <button class="error-btn" type="button" [disabled]="retrying || checking" (click)="onRetry()">
+      @if (retrying) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-arrow-repeat"></i> }
+      <span>Retry</span>
+    </button>
+    @if (check) {
+      <button class="check-btn" type="button" [disabled]="retrying || checking" (click)="onCheck()">
+        @if (checking) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-activity"></i> }
+        <span>Check connection</span>
+      </button>
     }
-    <p class="card-text">{{ error.message }}</p>
-    @let details = $any(error).details;
-    @if (details) {
-      <pre class="card-text">{{ details }}</pre>
-    }
-    <button class="btn btn-primary" (click)="retry.emit()">Retry</button>
   </div>
 </div>

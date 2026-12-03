@@ -1,5 +1,5 @@
 @if (installedError) {
-  <app-error-card title="Unable to get installed apps" [error]="installedError" (retry)="loadPackages()">
+  <app-error-card title="Unable to get installed apps" [error]="installedError" [check]="checkConnection" (retry)="loadPackages()">
   </app-error-card>
 } @else if (packages) {
   @let visible = visiblePackages ?? [];

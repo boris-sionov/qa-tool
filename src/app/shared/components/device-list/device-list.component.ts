@@ -1,7 +1,8 @@
-import {NgTemplateOutlet} from '@angular/common';
-import {Component, EventEmitter, Input, Output, TemplateRef} from '@angular/core';
-import {SpinnerComponent} from '../spinner/spinner.component';
+import {Component, EventEmitter, Input, OnChanges, Output, SimpleChanges} from '@angular/core';
+import {ReachabilityService} from '../../../core/services/reachability.service';
 import {orderDevices} from '../device-picker/picker-device';
+import {SpinnerComponent} from '../spinner/spinner.component';
+import {StatusDotComponent} from '../status-dot/status-dot.component';
 
 export interface ListedDevice {
     name: string;
@@ -17,30 +18,71 @@ export type DeviceStatus = 'checking' | 'connected' | 'unauthorized' | 'failed';
 export const serialOf = (d: ListedDevice): string => `${d.ip}:${d.port}`;
 
 /**
- * Every saved device as a card — name, address and live connection status — to pick one from.
- * Shared by the Android TV picker and Manage page; other platforms can reuse it as they get the
- * same treatment. A click anywhere on a card emits `pick`; `actions` is an optional template
- * rendered at the bottom of each card (Manage's Edit / Remove).
+ * The saved devices of a Manage page, one compact row each: status dot, name, address. A click on a
+ * row emits `pick` (the page opens the device). On hover a row shows its own actions: Edit (the Edit
+ * dialog, through `edit`), Check connection, Disconnect and Delete. Without `statuses` the list asks whether each
+ * device's port answers.
  */
 @Component({
     selector: 'app-device-list',
     standalone: true,
-    imports: [NgTemplateOutlet, SpinnerComponent],
+    imports: [SpinnerComponent, StatusDotComponent],
     templateUrl: './device-list.component.html',
     styleUrls: ['./device-list.component.scss'],
 })
-export class DeviceListComponent {
+export class DeviceListComponent implements OnChanges {
     @Input() devices: ListedDevice[] = [];
-    @Input() statuses: Record<string, DeviceStatus> = {};
+    /** Status by `ip:port`. Without it the list probes the ports itself. */
+    @Input() statuses?: Record<string, DeviceStatus>;
     /** Serial (`ip:port`) of the picked device, if any. */
     @Input() selected: string | null = null;
-    @Input() actions?: TemplateRef<{$implicit: ListedDevice}>;
+    /** The page's running action key; a row's buttons show a spinner for `<action>:<ip>` and wait for the rest. */
+    @Input() busy: string | null = null;
+    @Input() disconnectTitle = 'Disconnect';
     @Output() pick = new EventEmitter<ListedDevice>();
+    @Output() edit = new EventEmitter<ListedDevice>();
+    @Output() check = new EventEmitter<ListedDevice>();
+    @Output() disconnect = new EventEmitter<ListedDevice>();
+    @Output() remove = new EventEmitter<ListedDevice>();
 
     readonly serialOf = serialOf;
+    private probed: Record<string, DeviceStatus> = {};
+    /** What a Check connection found; it wins over the probe until the list is refreshed. */
+    private checked: Record<string, DeviceStatus> = {};
+    private signature = '';
+    private seq = 0;
+
+    constructor(private reach: ReachabilityService) {}
 
     /** Connected first, then the most recently connected. */
     get ordered(): ListedDevice[] {
-        return orderDevices(this.devices, d => this.statuses[serialOf(d)] === 'connected', d => d.lastConnected);
+        return orderDevices(this.devices, d => this.statusOf(d) === 'connected', d => d.lastConnected);
+    }
+
+    statusOf(d: ListedDevice): DeviceStatus | undefined {
+        return this.checked[serialOf(d)] ?? (this.statuses ?? this.probed)[serialOf(d)];
+    }
+
+    /** Shows the result of a connection check on the device's dot. */
+    mark(d: ListedDevice, status: DeviceStatus): void {
+        this.checked = {...this.checked, [serialOf(d)]: status};
+    }
+
+    ngOnChanges(changes: SimpleChanges): void {
+        if (changes['statuses']) this.checked = {}; // a fresh scan knows better than an older check
+        if (!changes['devices'] || this.statuses) return;
+        // A page may pass a fresh array every cycle; only a changed set of devices is probed again.
+        const signature = this.devices.map(serialOf).join(',');
+        if (signature === this.signature) return;
+        this.signature = signature;
+        void this.probe();
+    }
+
+    private async probe(): Promise<void> {
+        const seq = ++this.seq;
+        this.probed = {};
+        const result = await this.reach.statuses(this.devices.map(d => ({key: serialOf(d), host: d.ip, port: d.port})));
+        // The list changed while the probe ran: this answer is for devices that are no longer shown.
+        if (seq === this.seq) this.probed = result;
     }
 }
