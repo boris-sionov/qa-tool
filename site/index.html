@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download QA Tool</title>
+<meta name="description" content="QA Tool: install, launch and inspect apps on Samsung, LG, VIDAA, Android TV and Android phones from one window.">
+<link rel="icon" href="icon.png">
+<style>
+  :root { --bg:#0F172B; --card:rgba(255,255,255,.055); --card2:rgba(255,255,255,.09); --line:rgba(255,255,255,.12);
+          --text:#fff; --muted:#A8B8CC; --accent:#5B9FF5; --ok:#4ADE80; --warn:#FBBF24; }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; min-height:100vh; color:var(--text); font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background:radial-gradient(900px 520px at 50% -8%, rgba(91,159,245,.22) 0%, transparent 70%), var(--bg); }
+  main { max-width:980px; margin:0 auto; padding:56px 20px 40px; }
+  a { color:var(--accent); }
+  a:focus-visible, summary:focus-visible { outline:2px solid #fff; outline-offset:3px; border-radius:8px; }
+  [hidden] { display:none !important; }
+  .muted { color:var(--muted); }
+
+  /* hero */
+  .hero { text-align:center; }
+  .hero img.icon { width:104px; height:104px; border-radius:24px; box-shadow:0 12px 32px rgba(0,0,0,.45); }
+  h1 { font-size:clamp(32px, 6vw, 48px); line-height:1.1; margin:22px 0 10px; letter-spacing:-.02em; }
+  .tag { max-width:560px; margin:0 auto; color:var(--muted); font-size:18px; }
+  .chip { display:inline-block; margin-top:18px; padding:4px 14px; border:1px solid var(--line); border-radius:99px; font-size:14px; color:var(--muted); }
+  .works { margin-top:30px; display:flex; justify-content:center; align-items:center; gap:14px; flex-wrap:wrap; }
+  .works img { width:46px; height:46px; }
+  .works span { font-size:13px; color:var(--muted); width:100%; }
+
+  /* the two choices */
+  .choices { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:20px; margin-top:44px; }
+  .choice { display:flex; flex-direction:column; text-decoration:none; color:var(--text); background:var(--card); border:1px solid var(--line);
+            border-radius:22px; padding:30px; transition:transform .15s, background .15s, border-color .15s; }
+  .choice:hover, .choice:focus-visible { transform:translateY(-3px); background:var(--card2); border-color:var(--accent); }
+  .choice.main { border-color:rgba(91,159,245,.6); background:linear-gradient(160deg, rgba(91,159,245,.16), var(--card) 60%); }
+  .badge { align-self:flex-start; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:3px 10px; border-radius:99px;
+           background:rgba(91,159,245,.16); color:#BBD7FF; }
+  .choice h2 { margin:14px 0 6px; font-size:28px; }
+  .choice p { margin:0 0 14px; color:var(--muted); }
+  .choice ul { margin:0 0 22px; padding:0; list-style:none; flex:1; }
+  .choice li { padding:5px 0 5px 26px; position:relative; font-size:15px; }
+  .choice li::before { content:"✓"; position:absolute; left:0; color:var(--ok); font-weight:700; }
+  .choice li.no { color:var(--muted); }
+  .choice li.no::before { content:"–"; color:var(--muted); }
+  .go { font-weight:700; color:var(--accent); }
+
+  /* download view */
+  .back { display:inline-block; margin-bottom:26px; text-decoration:none; color:var(--muted); }
+  .back:hover { color:var(--text); }
+  .vhead { display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  .vhead img { width:72px; height:72px; border-radius:18px; }
+  .vhead h1 { margin:0; font-size:clamp(28px, 5vw, 38px); }
+  .vhead .meta { color:var(--muted); font-size:15px; margin-top:4px; }
+  .note { margin-top:18px; padding:10px 14px; border-radius:12px; background:rgba(251,191,36,.1); border:1px solid rgba(251,191,36,.4); font-size:14px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:16px; margin-top:28px; }
+  .tile { display:flex; flex-direction:column; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:22px; position:relative; }
+  .tile.me { border-color:var(--accent); background:linear-gradient(160deg, rgba(91,159,245,.18), var(--card) 65%); }
+  .tile .you { position:absolute; top:-11px; left:18px; font-size:12px; font-weight:700; background:var(--accent); color:#0F172B; padding:2px 10px; border-radius:99px; }
+  .tile h3 { margin:0 0 4px; font-size:21px; }
+  .tile .sub { color:var(--muted); font-size:14px; flex:1; margin-bottom:16px; }
+  .dl { display:block; text-align:center; text-decoration:none; font-weight:700; padding:11px 14px; border-radius:12px; border:1px solid var(--accent); color:var(--accent); }
+  .dl:hover, .dl:focus-visible { background:rgba(91,159,245,.15); }
+  .tile.me .dl { background:var(--accent); color:#0F172B; }
+  .tile.me .dl:hover, .tile.me .dl:focus-visible { filter:brightness(1.1); }
+  .size { text-align:center; color:var(--muted); font-size:13px; margin-top:8px; }
+  .none { text-align:center; color:var(--muted); padding:11px 0; }
+
+  details { margin-top:14px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 18px; font-size:15px; }
+  summary { cursor:pointer; font-weight:600; }
+  details ol { color:var(--muted); padding-left:20px; margin:10px 0 2px; }
+  code { background:rgba(255,255,255,.1); padding:1px 6px; border-radius:6px; font-size:13px; word-break:break-all; }
+  .other { margin-top:30px; text-align:center; color:var(--muted); }
+  footer { margin-top:56px; text-align:center; font-size:14px; color:var(--muted); }
+  .fail { max-width:480px; margin:40px auto 0; text-align:center; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:28px; }
+  .fail a.dl { display:inline-block; margin-top:14px; padding:11px 22px; }
+</style>
+</head>
+<body>
+<main>
+
+  <!-- home: the two choices -->
+  <section id="home">
+    <div class="hero">
+      <img class="icon" src="icon.png" alt="">
+      <h1>QA Tool</h1>
+      <p class="tag">Install, launch and inspect apps on Samsung, LG, VIDAA, Android TV and Android phones, from one window.</p>
+      <div class="chip" id="latest">Looking for the latest version…</div>
+      <div class="works" aria-label="Works with Android TV, LG webOS, Samsung Tizen, VIDAA and Android phones">
+        <span>Works with</span>
+        <img src="logos/android-tv.webp" alt="Android TV"><img src="logos/lg-webos.webp" alt="LG webOS"><img src="logos/tizen.webp" alt="Samsung Tizen"><img src="logos/vidaa.webp" alt="VIDAA"><img src="logos/android-phone.webp" alt="Android phones">
+      </div>
+    </div>
+
+    <div class="choices">
+      <a class="choice main" href="#full">
+        <span class="badge">Everything</span>
+        <h2>QA Tool</h2>
+        <p>The full tool, for daily testing.</p>
+        <ul>
+          <li>Install from a file, the team's APK library, Confluence builds and Firebase</li>
+          <li>Samsung remote control</li>
+          <li>Android phones over USB</li>
+          <li>Samsung, LG, VIDAA and Android TV</li>
+        </ul>
+        <span class="go">Choose QA Tool →</span>
+      </a>
+      <a class="choice" href="#lite">
+        <span class="badge">Lite</span>
+        <h2>QA Tool Lite</h2>
+        <p>The basics, with fewer buttons.</p>
+        <ul>
+          <li>Install from a file on your computer</li>
+          <li>Launch, close, remove and inspect apps</li>
+          <li>Samsung, LG, VIDAA and Android TV</li>
+          <li class="no">No library, Confluence, Samsung remote or Android phones</li>
+        </ul>
+        <span class="go">Choose QA Tool Lite →</span>
+      </a>
+    </div>
+    <p class="other">Both can be installed on the same computer. Each keeps its own saved devices.</p>
+  </section>
+
+  <!-- one version: downloads -->
+  <section id="variant" hidden>
+    <a class="back" href="#">← All versions</a>
+    <div class="vhead">
+      <img src="icon.png" alt="">
+      <div><h1 id="vname"></h1><div class="meta" id="vmeta"></div></div>
+    </div>
+    <div class="note" id="note" hidden></div>
+    <div class="tiles" id="tiles"></div>
+
+    <details id="macnote">
+      <summary>On a Mac? The app is not signed yet.</summary>
+      <ol>
+        <li>Open the downloaded file and accept the licence. Drag <b id="macapp"></b> to Applications.</li>
+        <li>Open it. macOS blocks it: go to <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</li>
+        <li>Or in Terminal: <code id="macxattr"></code></li>
+      </ol>
+    </details>
+    <details id="winnote">
+      <summary>Windows shows a blue "protected your PC" screen?</summary>
+      <ol><li>The installer is not signed yet. Click <b>More info</b>, then <b>Run anyway</b>.</li></ol>
+    </details>
+    <details id="linuxnote">
+      <summary>How do I install the .deb on Linux?</summary>
+      <ol><li>Double-click it, or run <code id="debcmd"></code></li></ol>
+    </details>
+
+    <p class="other"><a id="swap" href="#"></a></p>
+  </section>
+
+  <div class="fail" id="fail" hidden>
+    <p>The list of downloads could not be loaded.</p>
+    <a class="dl" href="https://github.com/boris-sionov/qa-tool/releases/latest">Open the downloads on GitHub</a>
+  </div>
+
+  <footer><a href="https://github.com/boris-sionov/qa-tool/releases">All releases</a> · <a href="https://github.com/boris-sionov/qa-tool">Source</a></footer>
+</main>
+
+<script>
+(function () {
+  var REPO = 'boris-sionov/qa-tool';
+  var BASE = 'https://github.com/' + REPO + '/releases/download/';
+  // One tile per file. If a release file is renamed, or a platform added, change its pattern here (AGENTS.md, "CI").
+  var PLATFORMS = [
+    { key: 'win',      label: 'Windows',        sub: 'Windows 10 or 11, 64-bit. Installer (.exe).',            suffix: /_windows-x64-setup\.exe$/ },
+    { key: 'mac',      label: 'Mac',            sub: 'Apple Silicon and Intel. Disk image (.dmg).',            suffix: /_macos-intel-and-apple-silicon\.dmg$/ },
+    { key: 'linux',    label: 'Linux',          sub: 'Intel / AMD. Ubuntu, Debian (.deb).',                    suffix: /_linux-x86_64\.deb$/ },
+    { key: 'linuxarm', label: 'Linux on ARM',   sub: 'ARM computers. Ubuntu, Debian (.deb).',                  suffix: /_linux-arm64\.deb$/ }
+  ];
+  var VARIANTS = {
+    full: { name: 'QA Tool',      prefix: 'QA-Tool_',      app: 'QA Tool',      other: 'lite', otherText: 'Want the basics only? Get QA Tool Lite →' },
+    lite: { name: 'QA Tool Lite', prefix: 'QA-Tool-Lite_', app: 'QA Tool Lite', other: 'full', otherText: 'Want everything? Get QA Tool →' }
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var releases = null, failed = false;
+
+  function detect() {
+    var s = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') + ' ' + navigator.userAgent;
+    if (/android|iphone|ipad/i.test(s)) return null;
+    if (/win/i.test(s)) return 'win';
+    if (/mac/i.test(s)) return 'mac';
+    if (/linux|x11/i.test(s)) return 'linux';
+    return null;
+  }
+  var me = detect();
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function mb(n) { return Math.round(n / 1048576) + ' MB'; }
+  function day(r) { return new Date(r.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); }
+
+  // The newest release that has this file. A release is published before its installers are attached,
+  // so the newest one can be empty for a while.
+  function find(p, prefix) {
+    for (var i = 0; i < releases.length; i++) {
+      var r = releases[i];
+      for (var j = 0; j < r.assets.length; j++) {
+        var a = r.assets[j];
+        if (a.name.indexOf(prefix) === 0 && p.suffix.test(a.name) && a.browser_download_url.indexOf(BASE) === 0) return { release: r, asset: a };
+      }
+    }
+    return null;
+  }
+
+  function renderVariant(key) {
+    var v = VARIANTS[key];
+    var tiles = $('tiles'); tiles.textContent = '';
+    var shown = null; // the release the tiles come from
+    PLATFORMS.forEach(function (p) {
+      var hit = find(p, v.prefix);
+      var tile = el('div', 'tile' + (p.key === me ? ' me' : ''));
+      if (p.key === me) tile.appendChild(el('span', 'you', 'Your computer'));
+      tile.appendChild(el('h3', null, p.label));
+      tile.appendChild(el('div', 'sub', p.sub));
+      if (hit) {
+        var a = el('a', 'dl', 'Download'); a.href = hit.asset.browser_download_url;
+        tile.appendChild(a);
+        tile.appendChild(el('div', 'size', hit.release.tag_name + ' · ' + mb(hit.asset.size)));
+        if (!shown || hit.release === releases[0]) shown = hit.release;
+      } else {
+        tile.appendChild(el('div', 'none', 'Not available yet'));
+      }
+      tiles.appendChild(tile);
+    });
+
+    $('vname').textContent = v.name;
+    var meta = $('vmeta'); meta.textContent = '';
+    if (shown) {
+      meta.appendChild(document.createTextNode(shown.tag_name + ' · ' + day(shown) + ' · '));
+      var rn = el('a', null, 'Release notes'); rn.href = shown.html_url; meta.appendChild(rn);
+    }
+    var behind = shown && shown !== releases[0];
+    $('note').hidden = !behind;
+    if (behind) $('note').textContent = releases[0].tag_name + ' is still being built. These files are from ' + shown.tag_name + '. Reload in a few minutes.';
+
+    $('macapp').textContent = v.app;
+    $('macxattr').textContent = 'xattr -dr com.apple.quarantine "/Applications/' + v.app + '.app"';
+    $('debcmd').textContent = 'sudo apt install ./' + v.prefix.replace(/_$/, '') + '_*.deb';
+    $('macnote').open = me === 'mac'; $('winnote').open = me === 'win'; $('linuxnote').open = me === 'linux';
+
+    var swap = $('swap'); swap.textContent = v.otherText; swap.href = '#' + v.other;
+  }
+
+  function renderHome() {
+    var newest = null;
+    PLATFORMS.forEach(function (p) { var h = find(p, VARIANTS.full.prefix); if (h && (!newest || releases.indexOf(h.release) < releases.indexOf(newest))) newest = h.release; });
+    $('latest').textContent = newest ? newest.tag_name + ' · ' + day(newest) : '';
+    $('latest').hidden = !newest;
+  }
+
+  function route() {
+    var key = location.hash.replace('#', '');
+    var isVariant = !!VARIANTS[key];
+    $('home').hidden = isVariant || failed;
+    $('variant').hidden = !isVariant || failed;
+    $('fail').hidden = !failed;
+    document.title = isVariant ? 'Download ' + VARIANTS[key].name : 'Download QA Tool';
+    if (releases && isVariant) renderVariant(key);
+    window.scrollTo(0, 0);
+  }
+
+  window.addEventListener('hashchange', route);
+  route();
+
+  fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=5')
+    .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+    .then(function (list) {
+      releases = list.filter(function (r) { return !r.draft && !r.prerelease; });
+      if (!releases.length) throw new Error('no release');
+      renderHome();
+      route();
+    })
+    .catch(function () { failed = true; route(); });
+})();
+</script>
+</body>
+</html>

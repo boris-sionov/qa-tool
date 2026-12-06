@@ -1285,11 +1285,35 @@ sudo apt-get install -y build-essential pkg-config cmake perl file libssl-dev li
 - `.github/workflows/build-verify.yml` — build on push/PR to `main` across Linux, macOS, Windows
   x64 + Windows ARM64.
 - `.github/workflows/release.yml` — on published release (or manual dispatch), builds all targets
-  (Windows x64 + i686 + ARM64, Linux x86_64 + ARM64, macOS universal) with
-  `--features=vendored-openssl` and attaches bundles to the release.
-  Each installer is renamed `QA-Tool_<version>_<platform>` first (`windows-x64`, `windows-32bit`,
-  `windows-arm64`, `macos-intel-and-apple-silicon`, `linux-x86_64`, `linux-arm64`), since Tauri
-  names bundles by architecture alone.
+  (Windows x64, Linux x86_64 + ARM64, macOS universal) with `--features=vendored-openssl` and
+  attaches bundles to the release.
+  **One installer per OS, two variants (QA Tool, Lite) = 8 files** — it was 26 (changed 2026-12-06,
+  because nobody could tell which to download): Windows `-setup.exe` only (`--bundles nsis`; the
+  `.msi` does not run `installer-hooks.nsh`, so no VC++ runtime or firewall rules), Linux `.deb` only,
+  macOS `.dmg`. Dropped: Windows 32-bit and ARM64, `.msi`, `.rpm`, `.AppImage`. To bring one back, add
+  its target or format to the matrix / `--bundles` and to the `case` in "Name Installers By Platform".
+  A local `npm run build` still makes every format in `tauri.conf.json` (`targets: all`).
+  Each installer is renamed `QA-Tool_<version>_<platform>` first (`windows-x64`,
+  `macos-intel-and-apple-silicon`, `linux-x86_64`, `linux-arm64`), since Tauri names bundles by
+  architecture alone. The `notes` job then appends a "Which file do I need?" table to the release
+  notes (once; skipped if the notes already have it).
+- **Download page** — `site/index.html`, published at `https://boris-sionov.github.io/qa-tool/` by
+  `.github/workflows/pages.yml` (only `site/`, never `docs/`, which holds internal specs). Layout, as
+  Zed (Stable / Preview) and VS Code do it: a home view with two equal choices, **QA Tool** and
+  **QA Tool Lite**, each linking to `#full` / `#lite`; those views show four tiles (Windows, Mac,
+  Linux, Linux on ARM), the visitor's own highlighted. One file, hash routing, no build step.
+  It reads `api.github.com/.../releases?per_page=5` in the browser, so a new release needs **no
+  deploy**; the workflow runs only when `site/` changes. It finds each file by the name ending in
+  `PLATFORMS` (`_windows-x64-setup.exe`, `_macos-intel-and-apple-silicon.dmg`, `_linux-x86_64.deb`,
+  `_linux-arm64.deb`) and the variant's prefix (`QA-Tool_`, `QA-Tool-Lite_`): **rename a release file
+  or add a platform and `PLATFORMS` / `VARIANTS` must change too.** A release is published before its
+  installers are attached, so each tile uses the newest release that has the file and the page says
+  the newer one is still building. API failure or rate limit (60/h per IP) falls back to a link to
+  the releases page. `site/icon.png` and `site/logos/` are copies of `src-tauri/icons/128x128@2x.png`
+  and `src/assets/platform-logos/`; re-copy them if the artwork changes.
+  One-time setup (done 2026-12-06): Settings → Pages → Source = GitHub Actions
+  (`gh api -X POST repos/boris-sionov/qa-tool/pages -f build_type=workflow`). The Mac and Windows
+  "not signed" steps on the page go away only when the builds are signed.
 
 ---
 
