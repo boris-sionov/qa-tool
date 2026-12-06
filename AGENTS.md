@@ -102,7 +102,7 @@ the version of the last merge. `APP_VERSION` says so instead of passing for that
 (`v1.36.0`). There is **no update prompt**: `UpdateService` (`core/services/update.service.ts`) can
 fetch the latest release and compare semver, but nothing calls it — wiring it up is separate work.
 
-`APP_VERSION` is displayed in the platform-selector footer, the LG sidebar, and LG → More → Version.
+`APP_VERSION` is displayed in the platform-selector footer, and the LG sidebar.
 
 ### Update Notice
 
@@ -132,7 +132,7 @@ Lite**. Two switches, both set by that script and by CI:
 
 What Lite hides: Android TV *Install from library*, Samsung and LG *From Confluence*, the Samsung
 *Remote*, the VIDAA FreeTV preset picker, and **Android Phone** entirely (chips, home tile, route).
-LG lists developer apps only in every build, so no TV ever shows the SSAP pairing prompt. The Rust
+LG lists developer apps only in every build, so no TV ever shows a pairing prompt. The Rust
 commands stay compiled in; only the UI is gated.
 
 `release.yml` builds both variants for every target (`variant: full | minimal` in the matrix).
@@ -244,8 +244,8 @@ Angular UI
     └── LG WebOS (old arch, NOT in factory)
             ├── DeviceManager    ← SSH device store + key management
             ├── SessionManager   ← SSH connection pool (r2d2 + libssh-rs)
-            ├── RemoteCommandService / RemoteLunaService / RemoteShellService
-            └── Rust plugins: remote-command, remote-shell, remote-file, dev-mode, lg-remote
+            ├── RemoteCommandService / RemoteLunaService / RemoteFileService
+            └── Rust plugins: remote-command, remote-file, dev-mode
 ```
 
 `DeviceProviderFactory.get()` **throws** for `webos` — check `supports(platform)` first in any
@@ -257,12 +257,10 @@ code path that may see all three platforms.
 |-----------------|--------|--------|
 | `device-manager` | `plugins/device.rs` | LG device store |
 | `remote-command` | `plugins/cmd.rs` | LG SSH exec / Luna |
-| `remote-shell` | `plugins/shell.rs` | LG PTY shells |
 | `remote-file` | `plugins/file.rs` | LG SFTP |
 | `dev-mode` | `plugins/devmode.rs` | LG dev-mode token |
 | `local-file` | `plugins/local_file.rs` | Host filesystem |
 | `adb-manager` | `plugins/samsung_tizen.rs` | **Both** Android TV ADB *and* Tizen SDB |
-| `lg-remote` | `plugins/lg_remote.rs` | LG remote-control keys |
 | `vidaa` | `plugins/vidaa.rs` | VIDAA DevKit relay session |
 
 **Key insight:** `plugins/adb.rs`, `apk_library.rs` and `confluence.rs` are helper modules whose
@@ -364,7 +362,7 @@ import `SpinnerComponent`; modules get it through `SharedModule`.
 ```
 /                   → PlatformSelectorModule  (lazy)
 /lg                 → LgComponent (eager) + lazy child modules:
-    apps / files / terminal / debug / info / devices  (+ nav-more, eager)
+    apps / info / devices
 /android-tv         → AndroidTvModule  (lazy)
 /tizen              → TizenModule      (lazy)
 /vidaa              → VidaaModule      (lazy)
@@ -426,9 +424,9 @@ class MyService extends BackendClient {
 }
 ```
 
-For bidirectional streaming (PTY, log tails) use `EventChannel` (`src/app/core/event-channel.ts`).
-The Rust side opens a channel token; events flow via `token:rx` / `token:tx` / `token:closed` Tauri
-events. Used by `RemoteShellService` for WebOS PTY shells.
+For streaming from Rust (process output, the local file server) use `EventChannel`
+(`src/app/core/event-channel.ts`). The Rust side opens a channel token; events flow via `token:rx` /
+`token:tx` / `token:closed` Tauri events. Used by `RemoteCommandService` and `RemoteFileService`.
 
 ### Device State Persistence
 
@@ -1074,15 +1072,16 @@ Genymobile.scrcpy`, `sudo apt install scrcpy` — <https://scrcpy.org/>.
 - **Connection:** SSH port 22 / 9922, Ed25519 key auth
 - **App format:** IPK
 - **Architecture:** SSH connection pool (`conn_pool/`, `session_manager/`) via `libssh-rs`; Luna
-  service calls over SSH; PTY shells via `shell_manager/`
+  service calls over SSH
 - **Status:** Fully functional; planned migration to `DeviceProvider` interface
 
-#### Remote Pairing On webOS 26 (`403 … blacklisted certificate`)
-The remote control (`lg-remote`, SSAP on :3001) registers with the signed `com.lge.test` manifest
-every open-source LG remote uses. webOS 26 / firmware 43.x blacklists that certificate and answers
-`403 Pairing rejected: blacklisted certificate detected`. `connect_and_register` then pairs again
-with the unsigned manifest. Keys and launch work, but the TV withholds the `signed.permissions`, so
-SSAP `listApps` returns 401 and the apps page falls back to the developer list over SSH.
+#### Removed On 2026-12-06 (code cleanup)
+The LG **Files**, **Terminal**, **Debug** and **More** screens had no link left in the shell and are
+gone, with `RemoteShellService`, `RemoteLogService`, the `remote-shell` and `lg-remote` Rust plugins
+(SSAP remote control and its webOS 26 pairing workaround), the Homebrew repo browser
+(`AppsRepoService`, channel / details dialogs) and the xterm packages. The Homebrew Channel *install
+path* stays (`installByPath`, `getHbChannelConfig`, `hbchannel-remove`). Get any of it back from git
+history.
 
 #### Environment Icons After Install
 `AppManagerService.applyEnvironmentIcons()` runs as the last install step and overwrites the
@@ -1155,12 +1154,12 @@ Where the icon is applied differs per platform, because what each one lets us wr
 
 #### App List Icons (our list, not the TV)
 
-Every app list shows **every app the TV reports** — Samsung from `0 vd_applist` (under two dozen
-on a retail set), LG's Apps scope from `allPackages$`, Android TV from the launcher query. They
+Samsung and Android TV show **every app the TV reports** — Samsung from `0 vd_applist` (under two dozen
+on a retail set), Android TV from the launcher query. They
 used to keep only the brands `isKnownApp` matched, which silently hid whatever QA had just
 installed — `13+` among them. That whitelist is gone from `src/app/shared/known-apps.ts`, which
-now only supplies the FreeTV-first sort (`isPriorityApp`) and `appEnvironment`. LG's Developer
-scope is unchanged: it still lists sideloaded apps only.
+now only supplies the FreeTV-first sort (`isPriorityApp`) and `appEnvironment`. LG lists
+sideloaded (developer) apps only.
 
 The Tizen list draws bundled artwork per app — Disney, Netflix, yes+, HOT and the rest — because
 webOS's approach does not port: a retail Samsung TV refuses `sdb pull` from
@@ -1798,7 +1797,7 @@ All platform operations use `invoke('plugin:adb-manager|<command>', {...})`. The
 
 ### LG WebOS
 **Based on:** an open-source Tauri + Angular LG developer manager (Apache-2.0, see `LICENSE`)
-- We kept: SSH connection pooling, Luna service layer, device manager, SFTP, shell/PTY infrastructure
+- We kept: SSH connection pooling, Luna service layer, device manager, SFTP
 - We added: FreeTV/Smart TV branding, stress test, Inspect shortcut, custom dark theme, unified platform selector
 
 ### Samsung Tizen
