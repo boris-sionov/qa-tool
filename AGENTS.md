@@ -1298,14 +1298,20 @@ sudo apt-get install -y build-essential pkg-config cmake perl file libssl-dev li
   architecture alone. The `notes` job then appends a "Which file do I need?" table to the release
   notes (once; skipped if the notes already have it).
 - **Download page** — `site/index.html`, published at `https://boris-sionov.github.io/qa-tool/` by
-  `.github/workflows/pages.yml` (only `site/`, never `docs/`, which holds internal specs). It reads
-  `api.github.com/.../releases?per_page=5` in the browser, so a new release needs **no deploy**; the
-  workflow runs only when `site/` changes. It finds each file by the name ending in `PLATFORMS`
-  (`_windows-x64-setup.exe`, `_macos-….dmg`, `_linux-x86_64.deb`, `_linux-arm64.deb`): **rename a release
-  file or add a platform and that list must change too.** A release is published before its installers
-  are attached, so the page uses the newest release that has the file and says the newer one is still
-  building. API failure or rate limit (60/h per IP) falls back to a link to the releases page.
-  One-time setup: Settings → Pages → Source = GitHub Actions
+  `.github/workflows/pages.yml` (only `site/`, never `docs/`, which holds internal specs). Layout, as
+  Zed (Stable / Preview) and VS Code do it: a home view with two equal choices, **QA Tool** and
+  **QA Tool Lite**, each linking to `#full` / `#lite`; those views show four tiles (Windows, Mac,
+  Linux, Linux on ARM), the visitor's own highlighted. One file, hash routing, no build step.
+  It reads `api.github.com/.../releases?per_page=5` in the browser, so a new release needs **no
+  deploy**; the workflow runs only when `site/` changes. It finds each file by the name ending in
+  `PLATFORMS` (`_windows-x64-setup.exe`, `_macos-intel-and-apple-silicon.dmg`, `_linux-x86_64.deb`,
+  `_linux-arm64.deb`) and the variant's prefix (`QA-Tool_`, `QA-Tool-Lite_`): **rename a release file
+  or add a platform and `PLATFORMS` / `VARIANTS` must change too.** A release is published before its
+  installers are attached, so each tile uses the newest release that has the file and the page says
+  the newer one is still building. API failure or rate limit (60/h per IP) falls back to a link to
+  the releases page. `site/icon.png` and `site/logos/` are copies of `src-tauri/icons/128x128@2x.png`
+  and `src/assets/platform-logos/`; re-copy them if the artwork changes.
+  One-time setup (done 2026-12-06): Settings → Pages → Source = GitHub Actions
   (`gh api -X POST repos/boris-sionov/qa-tool/pages -f build_type=workflow`). The Mac and Windows
   "not signed" steps on the page go away only when the builds are signed.
 
