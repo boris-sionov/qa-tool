@@ -639,8 +639,14 @@ badge. Giving it one needs an unbadged 2.0 base.
 #### Prerequisites Check
 
 Entering Samsung runs `tizen_check_prerequisites` quietly (`TizenRequirementsService.autoCheck`):
-once per app start when everything is there, on every entry while something is missing. The first
-time it finds something missing it opens the list. **Requirements**, next to Add New Device on the
+once per app start when everything is there, on every entry while something is missing. Something
+missing opens the list **on every entry**, until the last tool is installed (the list says so, and
+numbers the install cards, each saying what to download, from where and how; the app downloads
+nothing itself — there is no Download button, only links QA opens on purpose). Everything installed is remembered in
+`localStorage` `smart-tv-qa-tizen-ready` (`saved-check.ts`), so Samsung opens at once; the quiet check
+still runs once per start behind it, and a miss clears the flag and brings the list back. The list's
+own check updates the flag too, and its **Continue** button replaces Close once everything passes.
+**Requirements**, next to Add New Device on the
 Samsung Manage page, opens it any time, and turns amber while something is missing. The dialog also opens Tizen Studio's **Device Manager** and **Certificate
 Manager** (on macOS through `open` on their `.app` bundles — the bare binaries the code used to
 start are not there, or not executable).
@@ -715,9 +721,25 @@ Java ignores `$HOME`); Windows and Linux use the same flags (`package-manager-cl
 took about 3 minutes (422 MB) and printed only `Setting up the jdk in temp folder`; afterwards `tizen version` →
 `Tizen CLI 2.5.25`, `tools\sdb.exe version` → `4.2.25`, and `jdk\bin\java.exe -version` → OpenJDK 1.8.0_242
 (`sdk.info` has no `JDK_PATH`, so the check falls back to `<studio>\jdk`). `%USERPROFILE%` is Command Prompt
-syntax — PowerShell fails on it, so the guide uses `$env:USERPROFILE`. The optional Certificate Manager step
-and Linux were not run. Signing and installing a WGT from that install was not tried — the TV Extensions
-are not in it.
+syntax — PowerShell fails on it, so the guide uses `$env:USERPROFILE`. Linux was not run. Signing and
+installing a WGT from that install was not tried — the TV Extensions are not in it.
+
+**The optional Certificate Manager step failed on Windows on 2026-12-02 (`Network disconnected`), and it was
+not the network.** `package-manager-cli.exe` (0.5.64) needs an administrator PowerShell
+(`The requested operation requires elevation` otherwise) and `C:\tizen-studio\jdk\bin` on the PATH. Its
+log (`%LOCALAPPDATA%\.package-manager\install-log\package-manager\`) shows the real cause: it downloads
+`http://download.tizen.org/sdk/tizenstudio/distribution.info`, plain http, and `Expected file size => -1`.
+`download.tizen.org` now sits behind Cloudflare and answers every file with `Transfer-Encoding: chunked` and
+no `Content-Length` (curl, three tries); the same URL downloaded fine on 2026-12-01 (`Download Size: 174`),
+over the same Wi-Fi, no proxy. Ruled out: a Windows-ROOT trust store
+(`JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT` changes nothing — the request is http, not
+TLS) and a system proxy (none set). **Workaround that worked (2026-12-02):** a local Node HTTP proxy
+that downloads each file in full and serves it with an exact `Content-Length` and Range support, with
+Java pointed at it (`JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=8899`) — a fresh CLI
+install plus `install --accept-license Certificate-Manager,cert-add-on` got through the update step and
+into Certificate-Manager with no proxy errors (the final result was not seen when this was written).
+It is not in the repo (a one-off script); the in-app guide still says to retry later. `install X`
+first updates every installed package that has a newer version, which is why the download is large.
 
 **Creating a Samsung certificate has no CLI.** The Samsung extension is only an Eclipse plugin
 (`org.tizen.common.cert_*.jar`) that signs in through `account.samsung.com` in a browser and asks

@@ -19,9 +19,10 @@
         } @else if (error) {
           {{ error }}
         } @else if (failed > 0) {
-          {{ failed }} of {{ checks.length }} missing — installing on a Samsung TV will fail until they are fixed.
+          {{ failed }} of {{ checks.length }} missing — installing on a Samsung TV will fail until they are installed.
+          This page opens every time you enter Samsung until the last one is.
         } @else {
-          Everything the Samsung flows need is installed.
+          Everything the Samsung flows need is installed. This is remembered, so Samsung opens straight away.
         }
       </div>
       @if (checkedAt && !error) {
@@ -71,12 +72,17 @@
 
     @if (guides.length && !running) {
       <section class="fix-section">
-        <h6 class="fix-heading">How to fix it on {{ os }}</h6>
+        <h6 class="fix-heading">What to install, from where, and how — on {{ os }}</h6>
         @for (guide of guides; track guide.key) {
           <div class="fix-card">
-            <div class="fix-title">{{ guide.title }}</div>
+            <div class="fix-title">
+              @if (guides.length > 1) {
+                <span class="fix-number">{{ $index + 1 }}</span>
+              }
+              {{ guide.title }}
+            </div>
             @if (guide.download) {
-              <div class="fix-download"><span>Download</span> {{ guide.download }}</div>
+              <div class="fix-download"><span>What to download</span> {{ guide.download }}</div>
             }
             <ol class="fix-steps">
               @for (step of guide.steps; track $index) {
@@ -117,6 +123,12 @@
     <button class="btn-ghost" type="button" [disabled]="running" (click)="run()">
       <i class="bi bi-arrow-clockwise"></i> Check again
     </button>
-    <button class="btn-ghost" type="button" (click)="modal.close(false)">Close</button>
+    @if (!running && !error && checks.length && failed === 0) {
+      <button class="btn-primary-modern" type="button" (click)="modal.close(true)">
+        <i class="bi bi-check2"></i> Continue
+      </button>
+    } @else {
+      <button class="btn-ghost" type="button" (click)="modal.close(false)">Close</button>
+    }
   </div>
 </div>

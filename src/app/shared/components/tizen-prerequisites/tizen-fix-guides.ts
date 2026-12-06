@@ -98,7 +98,8 @@ function studioInstallers(os: HostOs): {cli: FixLink; ide: FixLink; cliFile: str
  * 2 GB and 10 minutes, so they are a last, optional step. The CLI install was run on macOS on
  * 2026-10-29 into an empty home and on Windows 11 x64 on 2026-11-29, from PowerShell into
  * `C:\tizen-studio` (about 3 minutes, 422 MB; `tizen version` → 2.5.25, `sdb version` → 4.2.25, bundled
- * OpenJDK 1.8.0_242). The optional Certificate Manager step was not run on Windows; Linux not run.
+ * OpenJDK 1.8.0_242). The optional Certificate Manager step failed there on 2026-12-02 ("Network disconnected": Samsung's
+ * server stopped sending file sizes that day); Linux not run.
  */
 function sdkGuide(os: HostOs, arch: string): FixGuide {
     const dir = studioDir(os);
@@ -204,11 +205,18 @@ function certificateManagerGuide(os: HostOs): FixGuide {
         title: 'Install Certificate Manager',
         links: [LINKS.certificates],
         steps: [
-            `In ${shell}: ${os === 'windows' ? '& "' + packageManager + '"' : packageManager} install --accept-license Certificate-Manager`,
+            ...(os === 'windows'
+                ? [`Samsung's package manager needs Tizen Studio's Java on the PATH. In the same PowerShell: ` +
+                   `$env:Path = "${dir}\\jdk\\bin;$env:Path"`]
+                : []),
+            `In ${shell}: ${os === 'windows' ? '& "' + packageManager + '"' : packageManager} install --accept-license Certificate-Manager,cert-add-on`,
             '--accept-license accepts Samsung\'s Tizen SDK licence for you. It downloads about 2 GB and ' +
-            'takes more than 10 minutes.',
-            'If it stops with "Network disconnected", the network is blocking Samsung\'s package manager — ' +
-            'ask IT to allow download.tizen.org (plain http and https), or try another network.',
+            'takes more than 10 minutes. cert-add-on is Samsung\'s Certificate Extension: without it ' +
+            'Certificate Manager can only make a plain Tizen certificate, which a Samsung TV refuses.',
+            'If it stops with "Network disconnected", that is often not your network: on 2026-12-02 ' +
+            'download.tizen.org answered every file without a size, which this old package manager ' +
+            'rejects (it worked the day before, over the same connection). Wait and try again later. ' +
+            'A firewall that blocks download.tizen.org (plain http) gives the same message.',
             'Certificate Manager is only needed to create or import a signing certificate. Press "Check again".',
         ],
     };
