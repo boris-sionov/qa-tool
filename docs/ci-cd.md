@@ -14,7 +14,7 @@
 ```
 PR נפתח            ──► build-verify (4 מערכות)  ──► merge
 merge ל-main       ──► build-verify + build-number (commit "chore: build N")
-פרסום Release      ──► release.yml ──► 10 ריצות (5 × full/lite) ──► installers מצורפים ל-Release
+פרסום Release      ──► release.yml ──► 8 ריצות (4 × full/lite) ──► installers מצורפים ל-Release ──► טבלת "איזה קובץ להוריד" בהערות
 ```
 
 ---
@@ -100,14 +100,13 @@ version = major.minor.0
 
 **מופעל:** כשמפרסמים Release ב-GitHub (ההחלטה ידנית), או `workflow_dispatch`.
 
-**10 ריצות במקביל: 5 פלטפורמות × שתי גרסאות (`full` ו-`minimal`).**
+**8 ריצות במקביל: 4 פלטפורמות × שתי גרסאות (`full` ו-`minimal`).** installer אחד לכל מערכת הפעלה, כך שב-Release יש 8 קבצים (היו 26, ואף אחד לא ידע מה להוריד). אחרי הבניות, job בשם `notes` מוסיף להערות ה-Release טבלה "Which file do I need?" (פעם אחת).
 
 הגרסה `minimal` היא **QA Tool Lite**: שם ומזהה משלה, בלי ספרייה / Confluence / שלט / Phone (ראו "QA Tool Lite" ב-`AGENTS.md`). קבצי ההתקנה שלה נקראים `QA-Tool-Lite_<version>_<platform>`, ובריצה ידנית הם ה-artifacts `<target>-minimal-package`.
 
 | target | runner |
 |---|---|
-| `windows-x64` (כולל 32-bit) | `windows-latest` |
-| `windows-arm64` | `windows-latest` |
+| `windows-x64` | `windows-latest` |
 | `linux-x86_64` | `ubuntu-24.04` |
 | `linux-arm64` | `ubuntu-24.04-arm` (runner ARM אמיתי) |
 | `macos` | `macos-latest` |
@@ -115,17 +114,15 @@ version = major.minor.0
 **נקודות מיוחדות:**
 
 - **macOS universal:** build אחד ל-Intel ול-Apple Silicon. קומפילציה נפרדת לכל ארכיטקטורה מחפשת את ה-sidecar לפי ה-triple שלה, ולכן `adb` ו-`sdb` מועתקים לשלושה שמות (`aarch64`, `x86_64`, `universal`). `sdb` של Samsung הוא Intel בלבד ורץ דרך Rosetta.
-- **Windows x64:** בונה פעמיים, x64 ואחר כך i686 (32-bit). הבדיקה `if ($LASTEXITCODE)` נדרשת כי PowerShell נכשל רק לפי הפקודה האחרונה, ובלעדיה כשל ב-x64 היה עובר בשקט.
+- **פורמטים:** `--bundles nsis` ב-Windows (ה-`.msi` לא מריץ את `installer-hooks.nsh`, כלומר בלי VC++ runtime וחוקי firewall), `--bundles deb` ב-Linux, `--bundles dmg` ב-macOS. הוסרו: Windows 32-bit ו-ARM64, `.msi`, `.rpm`, `.AppImage`.
 - **שמות installers:** Tauri נותן שמות לפי ארכיטקטורה בלבד (`x64`, `amd64`, `universal`). שלב "Name Installers By Platform" משנה אותם ל-`QA-Tool_<version>_<platform>`:
 
 | platform | קבצים |
 |---|---|
-| `windows-x64` | `-setup.exe`, `.msi` |
-| `windows-32bit` | `-setup.exe`, `.msi` |
-| `windows-arm64` | `-setup.exe`, `.msi` |
+| `windows-x64` | `-setup.exe` |
 | `macos-intel-and-apple-silicon` | `.dmg` |
-| `linux-x86_64` | `.deb`, `.rpm`, `.AppImage` |
-| `linux-arm64` | `.deb`, `.rpm` |
+| `linux-x86_64` | `.deb` |
+| `linux-arm64` | `.deb` |
 
 **פלט:**
 

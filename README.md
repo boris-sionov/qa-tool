@@ -4,6 +4,8 @@
 
 Built with **Tauri 2** (Rust backend) + **Angular 17** frontend. Runs natively on macOS, Windows, and Linux.
 
+**Download:** <https://boris-sionov.github.io/qa-tool/> — picks the right installer for your computer.
+
 ---
 
 ## Demo
@@ -103,7 +105,7 @@ npm run build
 
 **Output locations:**
 - macOS: `target/release/bundle/dmg/QA Tool_*.dmg`
-- Windows: `.../msi/QA Tool_*.msi`
+- Windows: `.../nsis/QA Tool_*-setup.exe` (the release ships this one; it also installs the VC++ runtime and firewall rules)
 - Linux: `.../deb/qa-tool_*.deb`
 
 ---

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download QA Tool</title>
+<meta name="description" content="QA Tool: install and inspect apps on Samsung, LG, VIDAA, Android TV and Android phones from one window.">
+<style>
+  :root { --bg:#0F172B; --card:rgba(255,255,255,.06); --line:rgba(255,255,255,.12); --text:#fff; --muted:#A8B8CC; --accent:#5B9FF5; --danger:#FF6B6B; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:radial-gradient(1200px 600px at 50% -10%, #1b2a52 0%, var(--bg) 60%); color:var(--text);
+         font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display:flex; justify-content:center; padding:48px 20px; }
+  main { width:100%; max-width:640px; }
+  h1 { font-size:34px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:28px; backdrop-filter:blur(14px); }
+  .btn { display:inline-block; background:var(--accent); color:#0F172B; font-weight:700; text-decoration:none; padding:14px 26px; border-radius:14px; font-size:18px; }
+  .btn:hover, .btn:focus-visible { filter:brightness(1.12); outline:2px solid #fff; outline-offset:2px; }
+  .meta { color:var(--muted); font-size:14px; margin-top:10px; }
+  .note { margin-top:16px; padding:10px 14px; border-radius:12px; background:rgba(255,107,107,.1); border:1px solid rgba(255,107,107,.35); font-size:14px; }
+  h2 { font-size:16px; margin:26px 0 8px; color:var(--muted); font-weight:600; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid var(--line); font-size:15px; }
+  li:first-child { border-top:0; }
+  a { color:var(--accent); }
+  details { margin-top:16px; font-size:14px; color:var(--muted); }
+  summary { cursor:pointer; color:var(--text); }
+  code { background:rgba(255,255,255,.1); padding:1px 6px; border-radius:6px; font-size:13px; word-break:break-all; }
+  ol { padding-left:20px; margin:8px 0 0; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>QA Tool</h1>
+  <p class="sub">Install, launch and inspect apps on Samsung, LG, VIDAA, Android TV and Android phones, from one window.</p>
+
+  <div class="card">
+    <div id="main"><span class="meta">Looking for the latest version…</span></div>
+    <div class="note" id="note" hidden></div>
+
+    <details id="mac" hidden>
+      <summary>First time on a Mac? The app is not signed yet.</summary>
+      <ol>
+        <li>Open the downloaded file and accept the licence. Drag <b>QA Tool</b> to Applications.</li>
+        <li>Try to open it. macOS blocks it: go to <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</li>
+        <li>Or, in Terminal: <code>xattr -dr com.apple.quarantine "/Applications/QA Tool.app"</code></li>
+      </ol>
+    </details>
+    <details id="win" hidden>
+      <summary>Windows shows a blue "protected your PC" screen?</summary>
+      <ol><li>The installer is not signed yet. Click <b>More info</b>, then <b>Run anyway</b>.</li></ol>
+    </details>
+
+    <h2 id="others">Other systems</h2>
+    <ul id="all"></ul>
+
+    <h2>Lighter version</h2>
+    <p class="meta" style="margin:0">
+      <b>QA Tool Lite</b> has fewer features (no APK library or Confluence installs, no Samsung remote, no Android Phone) and installs next to QA Tool.
+      <span id="lite"></span>
+    </p>
+  </div>
+  <p class="meta"><a href="https://github.com/boris-sionov/qa-tool/releases">All releases on GitHub</a></p>
+</main>
+
+<script>
+(function () {
+  var REPO = 'boris-sionov/qa-tool';
+  var BASE = 'https://github.com/' + REPO + '/releases/download/';
+  // One row per file. If a release file is ever renamed, change its pattern here (see AGENTS.md, "CI").
+  var PLATFORMS = [
+    { key: 'win',      label: 'Windows',                      suffix: /_windows-x64-setup\.exe$/ },
+    { key: 'mac',      label: 'Mac (Intel or Apple Silicon)', suffix: /_macos-intel-and-apple-silicon\.dmg$/ },
+    { key: 'linux',    label: 'Linux, Intel / AMD',           suffix: /_linux-x86_64\.deb$/ },
+    { key: 'linuxarm', label: 'Linux, ARM',                   suffix: /_linux-arm64\.deb$/ }
+  ];
+  var $ = function (id) { return document.getElementById(id); };
+
+  function detect() {
+    var s = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') + ' ' + navigator.userAgent;
+    if (/android|iphone|ipad/i.test(s)) return null; // phones cannot run it
+    if (/win/i.test(s)) return 'win';
+    if (/mac/i.test(s)) return 'mac';
+    if (/linux|x11/i.test(s)) return 'linux';
+    return null;
+  }
+
+  // The newest release that has this file. A release is published before its installers are attached,
+  // so the newest one can be empty for a while.
+  function find(releases, p, prefix) {
+    for (var i = 0; i < releases.length; i++) {
+      var r = releases[i];
+      for (var j = 0; j < r.assets.length; j++) {
+        var a = r.assets[j];
+        if (a.name.indexOf(prefix) === 0 && p.suffix.test(a.name) && a.browser_download_url.indexOf(BASE) === 0) return { release: r, asset: a };
+      }
+    }
+    return null;
+  }
+
+  function mb(n) { return Math.round(n / 1048576) + ' MB'; }
+  function link(cls, text, hit) {
+    var a = document.createElement('a');
+    a.className = cls; a.textContent = text; a.href = hit.asset.browser_download_url;
+    return a;
+  }
+
+  function fail() {
+    $('main').textContent = '';
+    var a = document.createElement('a');
+    a.className = 'btn'; a.href = 'https://github.com/' + REPO + '/releases/latest'; a.textContent = 'Open the downloads on GitHub';
+    $('main').appendChild(a);
+    $('all').hidden = $('others').hidden = true;
+  }
+
+  fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=5')
+    .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+    .then(function (releases) {
+      releases = releases.filter(function (r) { return !r.draft && !r.prerelease; });
+      if (!releases.length) throw new Error('no release');
+      var newest = releases[0];
+      var me = detect();
+      var behind = false;
+
+      PLATFORMS.forEach(function (p) {
+        var hit = find(releases, p, 'QA-Tool_');
+        var li = document.createElement('li');
+        li.appendChild(document.createTextNode(p.label));
+        if (hit) {
+          var right = document.createElement('span');
+          right.appendChild(link('', hit.release.tag_name + ' · ' + mb(hit.asset.size), hit));
+          li.appendChild(right);
+          if (hit.release !== newest) behind = true;
+        } else {
+          li.appendChild(document.createTextNode('not available'));
+        }
+        $('all').appendChild(li);
+        p.hit = hit;
+      });
+
+      var mine = PLATFORMS.filter(function (p) { return p.key === me; })[0];
+      var main = $('main');
+      main.textContent = '';
+      if (mine && mine.hit) {
+        main.appendChild(link('btn', 'Download for ' + mine.label.split(' (')[0].split(',')[0], mine.hit));
+        var m = document.createElement('div');
+        m.className = 'meta';
+        m.textContent = mine.hit.release.tag_name + ' · ' + mb(mine.hit.asset.size) + ' · released ' + new Date(mine.hit.release.published_at).toLocaleDateString();
+        main.appendChild(m);
+        if (me === 'linux') {
+          var arm = document.createElement('div'); arm.className = 'meta';
+          arm.textContent = 'On an ARM computer, use "Linux, ARM" below.';
+          main.appendChild(arm);
+        }
+      } else {
+        main.textContent = me ? 'No installer for this system yet. Pick one below.' : 'QA Tool runs on Windows, Mac and Linux computers. Open this page on one of those.';
+      }
+
+      if (behind) {
+        $('note').hidden = false;
+        $('note').textContent = newest.tag_name + ' is still being built. Showing the newest version that is ready. Reload in a few minutes.';
+      }
+      $('mac').hidden = me !== 'mac';
+      $('win').hidden = me !== 'win';
+
+      var lite = [];
+      PLATFORMS.forEach(function (p) {
+        var h = find(releases, p, 'QA-Tool-Lite_');
+        if (h) { var a = link('', p.label.split(' (')[0].split(',')[0] + (p.key === 'linuxarm' ? ' ARM' : ''), h); lite.push(a); }
+      });
+      lite.forEach(function (a, i) { $('lite').appendChild(document.createTextNode(i ? ' · ' : ' Download: ')); $('lite').appendChild(a); });
+    })
+    .catch(fail);
+})();
+</script>
+</body>
+</html>
