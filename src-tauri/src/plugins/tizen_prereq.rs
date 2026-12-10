@@ -174,7 +174,7 @@ fn sdk_version(studio: &str) -> Option<String> {
 }
 
 /// A `KEY=value` line out of `sdk.version` / `sdk.info`.
-fn sdk_value(content: &str, key: &str) -> Option<String> {
+pub(super) fn sdk_value(content: &str, key: &str) -> Option<String> {
     content
         .lines()
         .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=').map(|v| v.trim().to_owned()))

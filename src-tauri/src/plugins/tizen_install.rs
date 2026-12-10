@@ -396,7 +396,6 @@ async fn run_installer(
         .spawn()
         .map_err(|e| Error::new(format!("Could not start the installer {}: {e}", installer.display())))?;
 
-    let studio_dir = studio.to_path_buf();
     let mut last_bytes = u64::MAX;
     let mut stable_since: Option<Instant> = None;
     let status = loop {
@@ -407,7 +406,7 @@ async fn run_installer(
             let _ = child.kill().await;
             return Err(Error::new("The Tizen Studio install did not finish within 30 minutes."));
         }
-        let dir = studio_dir.clone();
+        let dir = studio.to_path_buf();
         let bytes = tokio::task::spawn_blocking(move || dir_size(&dir)).await.unwrap_or(0);
         send(
             on_progress,

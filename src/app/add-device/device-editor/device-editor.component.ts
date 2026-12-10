@@ -7,18 +7,9 @@ import {KeyserverHintComponent} from '../keyserver-hint/keyserver-hint.component
 import {NewDevice, NewDeviceAuthentication, NewDeviceBase} from "../../types";
 import {noop, Observable, of} from "rxjs";
 import {fromPromise} from "rxjs/internal/observable/innerFrom";
-import {open as showOpenDialog} from '@tauri-apps/plugin-dialog';
 import {BackendError} from "../../core/services/backend-client";
-import {KeyPassphrasePromptComponent} from "./key-passphrase-prompt/key-passphrase-prompt.component";
-import {SshPrivkeyHintComponent} from "./ssh-privkey-hint/ssh-privkey-hint.component";
-import {DevmodePassphraseHintComponent} from "./devmode-passphrase-hint/devmode-passphrase-hint.component";
-import {SshPasswordHintComponent} from "./ssh-password-hint/ssh-password-hint.component";
 import {RetryFailedComponent} from "../retry-failed/retry-failed.component";
-import {AsyncPipe} from "@angular/common";
-import {SshAuthValueDirective} from "./ssh-auth-value.directive";
 import * as path from '@tauri-apps/api/path';
-import * as os from '@tauri-apps/plugin-os';
-import {LocalFileService} from "../../core/services/local-file.service";
 
 @Component({
     selector: 'app-device-editor',
@@ -27,8 +18,6 @@ import {LocalFileService} from "../../core/services/local-file.service";
     standalone: true,
     imports: [
         ReactiveFormsModule,
-        SshAuthValueDirective,
-        AsyncPipe
     ]
 })
 export class DeviceEditorComponent implements OnInit {
@@ -60,8 +49,7 @@ export class DeviceEditorComponent implements OnInit {
 
     appSshPubKey$: Observable<string>;
 
-    constructor(private modalService: NgbModal, private deviceManager: DeviceManagerService,
-                private localFiles: LocalFileService) {
+    constructor(private modalService: NgbModal, private deviceManager: DeviceManagerService) {
         this.appSshPubKey$ = fromPromise(this.deviceManager.getAppSshPubKey());
     }
 
@@ -108,10 +96,6 @@ export class DeviceEditorComponent implements OnInit {
         this.formGroup.controls.sshAuth.controls.type.valueChanges.subscribe(() => {
             this.formGroup.controls.sshAuth.controls.value.reset(undefined);
         });
-    }
-
-    copyText(text: string): void {
-        navigator.clipboard.writeText(text).then(noop);
     }
 
     async submit(): Promise<NewDevice> {
@@ -289,69 +273,6 @@ export class DeviceEditorComponent implements OnInit {
         }
     }
 
-    async chooseSshPrivKey(): Promise<void> {
-        const sshDir = await this.deviceManager.getSshKeyDir();
-        let file = await showOpenDialog({
-            multiple: false,
-            defaultPath: sshDir,
-        }).then(result => typeof (result) === 'string' && result);
-        if (!file) {
-            return;
-        }
-        let passphrase: string | undefined = undefined;
-        try {
-            await this.deviceManager.verifyLocalPrivateKey(file);
-        } catch (e) {
-            if (!BackendError.isCompatibleBody(e)) {
-                throw e;
-            }
-            if (e.reason === 'PassphraseRequired') {
-                passphrase = await KeyPassphrasePromptComponent.prompt(this.modalService, file);
-            }
-            if (!passphrase) {
-                MessageDialogComponent.open(this.modalService, {
-                    message: 'Failed to open private key',
-                    error: e as any,
-                    positive: 'OK'
-                });
-                return;
-            }
-        }
-        if (os.type() == 'android') {
-            const keyInfo = await this.deviceManager.verifyLocalPrivateKey(file, passphrase);
-            const newFile = await this.deviceManager.sshKeyPath(`id_file_${keyInfo.sha1.replaceAll(':', '').substring(0, 8)}`);
-            console.log(keyInfo, newFile);
-            await this.localFiles.copy(file, newFile).catch(e => console.error(e));
-            file = newFile;
-        }
-        this.formGroup.controls.sshAuth.controls.value.setValue(new OpenSshLocalKeyValue(file, passphrase));
-    }
-
-    authInfoHelp() {
-        switch (this.formGroup.controls.sshAuth.controls.type.getRawValue()) {
-            case NewDeviceAuthentication.DevKey: {
-                MessageDialogComponent.open(this.modalService, {
-                    message: DevmodePassphraseHintComponent,
-                    positive: 'Close'
-                });
-                break;
-            }
-            case NewDeviceAuthentication.LocalKey: {
-                MessageDialogComponent.open(this.modalService, {
-                    message: SshPrivkeyHintComponent,
-                    positive: 'Close'
-                });
-                break;
-            }
-            case NewDeviceAuthentication.Password: {
-                MessageDialogComponent.open(this.modalService, {
-                    message: SshPasswordHintComponent,
-                    positive: 'Close'
-                });
-                break;
-            }
-        }
-    }
 }
 
 interface SetupInfo {

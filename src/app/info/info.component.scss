@@ -51,82 +51,7 @@ $border-color: rgba(91, 159, 245, 0.2);
   height: 64px !important;
   display: flex !important;
   align-items: center !important;
-}
-
-.device-selector-container {
-  flex: 0 1 auto;
-  position: relative;
-  z-index: 50;
-  min-width: 200px;
-  overflow: visible;
-  display: flex !important;
-  align-items: center !important;
-}
-
-// Device Dropdown Button
-.device-dropdown-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  height: 42px;
-  min-width: 220px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, rgba(91, 159, 245, 0.12) 0%, rgba(91, 159, 245, 0.08) 100%);
-  border: 1.5px solid $border-color;
-  color: $text-primary;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  font-family: 'Segoe UI', 'San Francisco', -apple-system, sans-serif;
-
-  i.bi {
-    font-size: 16px;
-    color: $primary-blue;
-    flex-shrink: 0;
-  }
-
-  .device-name {
-    flex: 1;
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .chevron {
-    font-size: 14px;
-    transition: transform 0.25s ease;
-  }
-
-  &:hover {
-    background: linear-gradient(135deg, rgba(91, 159, 245, 0.2) 0%, rgba(91, 159, 245, 0.14) 100%);
-    border-color: rgba(91, 159, 245, 0.5);
-  }
-
-  &:focus,
-  &:focus-visible {
-    outline: none;
-    border-color: $primary-blue;
-    box-shadow: 0 0 0 3px rgba(91, 159, 245, 0.15);
-  }
-
-  &[aria-expanded="true"] {
-    border-color: $primary-blue;
-    background: linear-gradient(135deg, rgba(91, 159, 245, 0.2) 0%, rgba(91, 159, 245, 0.14) 100%);
-
-    .chevron {
-      transform: rotate(180deg);
-    }
-  }
-
-  &::after {
-    display: none !important;
-  }
-}
-
-// Dropdown Menu (shared)
+}// Dropdown Menu (shared)
 .device-dropdown-menu,
 .screenshot-dropdown-menu {
   background: linear-gradient(180deg, #1a2744 0%, #0F172B 100%) !important;
@@ -138,18 +63,7 @@ $border-color: rgba(91, 159, 245, 0.2);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 4px 8px rgba(91, 159, 245, 0.1) !important;
   backdrop-filter: blur(12px);
   z-index: 1050 !important;
-}
-
-.device-dropdown-empty {
-  display: block;
-  padding: 10px 12px;
-  color: $text-secondary;
-  font-size: 13px;
-  text-align: center;
-  font-style: italic;
-}
-
-.device-dropdown-item,
+}.device-dropdown-item,
 .screenshot-dropdown-item {
   display: flex !important;
   align-items: center !important;
@@ -677,49 +591,7 @@ $border-color: rgba(91, 159, 245, 0.2);
       transform: translateY(-2px);
     }
   }
-}
-
-// Empty State
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 80px 32px;
-  text-align: center;
-
-  .empty-icon {
-    width: 100px;
-    height: 100px;
-    border-radius: 24px;
-    background: linear-gradient(135deg, rgba(91, 159, 245, 0.15) 0%, rgba(139, 127, 245, 0.08) 100%);
-    border: 1px solid rgba(91, 159, 245, 0.25);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 24px;
-
-    i.bi {
-      font-size: 48px;
-      color: $primary-blue;
-    }
-  }
-
-  h4 {
-    margin: 0 0 8px 0;
-    font-size: 22px;
-    font-weight: 600;
-    color: $text-primary;
-  }
-
-  p {
-    margin: 0;
-    color: $text-secondary;
-    font-size: 14px;
-  }
-}
-
-// Error State
+}// Error State
 .error-state {
   display: flex;
   flex-direction: column;

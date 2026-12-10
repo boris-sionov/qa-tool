@@ -9,11 +9,4 @@
   font-size: 13px;
   line-height: 1.5;
   color: #A8B8CC;
-}
-
-.setup-steps {
-  max-width: 460px;
-  margin: 0 auto;
-}
-
-.device-btn.mirror { @include btn-secondary; }
+}.device-btn.mirror { @include btn-secondary; }

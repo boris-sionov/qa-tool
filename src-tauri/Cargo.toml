@@ -26,7 +26,6 @@ tauri-build = { version = "2.5.5", features = ["codegen"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 log = "0.4.29"
-vt100 = "0.15.2"
 tokio = { version = "1.18.0", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "process"] }
 uuid = { version = "1.19.0", features = ["v1", "v4"] }
 hex = "0.4.3"
@@ -43,7 +42,6 @@ flate2 = "1.1.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 if-addrs = "0.13"
 regex = "1.12.2"
-port_check = "0.3.0"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }
 tauri-plugin-shell = "2.3.5"
 futures = "0.3"
@@ -66,17 +64,8 @@ version = "2.10.2"
 default-features = false
 features = ["wry"]
 
-[dependencies.native-dialog]
-version = "0.9.4"
-features = ["windows_dpi_awareness", "windows_visual_styles"]
-optional = true
-
 [dependencies.tauri-plugin-upload]
 version = "2.4.0"
-
-[dependencies.tauri-plugin-single-instance]
-version = "2.4.0"
-optional = true
 
 [dependencies.ssh-key]
 version = "0.6.7"
@@ -100,5 +89,4 @@ default = ["custom-protocol", "vendored-openssl"]
 # DO NOT remove this
 custom-protocol = ["tauri/custom-protocol"]
 vendored-openssl = ["libssh-rs-sys/vendored-openssl", "tauri-plugin-http/native-tls-vendored"]
-desktop = ["tauri-plugin-single-instance", "native-dialog"]
 karma = []

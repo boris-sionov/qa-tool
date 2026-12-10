@@ -1,5 +1,5 @@
 import {Component, Input} from '@angular/core';
-import {NgbActiveModal, NgbModal} from '@ng-bootstrap/ng-bootstrap';
+import {NgbActiveModal} from '@ng-bootstrap/ng-bootstrap';
 import {TizenRemoteService} from '../../core/services/tizen-remote.service';
 import {TizenDevice} from '../tizen-state.service';
 
@@ -17,7 +17,6 @@ export class TizenRemoteDialogComponent {
 
     constructor(
         public modal: NgbActiveModal,
-        private modalService: NgbModal,
         private tizenRemote: TizenRemoteService,
     ) {}
 

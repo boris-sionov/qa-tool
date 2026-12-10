@@ -4,22 +4,17 @@ import {Device, PackageInfo, PackageSource, RawPackageInfo} from '../../types';
 import {
     LunaResponse,
     LunaResponseError,
-    LunaServiceNotFoundError,
     LunaUnknownMethodError,
     RemoteLunaService
 } from "./remote-luna.service";
 import {RemoteCommandService} from "./remote-command.service";
 import {filter, map} from "rxjs/operators";
 import {RemoteFileService, ServeInstance} from "./remote-file.service";
-import {IncompatibleReason, PackageManifest, RepositoryItem} from "./apps-repo.service";
 import {fromPromise} from "rxjs/internal/observable/innerFrom";
 import {LocalFileService} from "./local-file.service";
 import _ from "lodash-es";
-import {APP_ID_HBCHANNEL} from "../../shared/constants";
 import {DeviceManagerService} from "./device-manager.service";
-import {HomebrewChannelConfiguration} from "../../types/luna-apis";
 import {download} from "@tauri-apps/plugin-upload";
-import {LgRemoteService, SsapApp} from "./lg-remote.service";
 import {IconCacheService} from "./icon-cache.service";
 import {environmentIcon, readBundledIcon} from "../../shared/app-environment-icons";
 import {appEnvironment, isPriorityApp} from "../../shared/known-apps";
@@ -27,35 +22,9 @@ import {brandIcon} from "../../shared/app-brand-icons";
 import {MissingIcon, missingIcons} from "../../shared/webos-icon-repair";
 import {info as logInfo, warn as logWarn} from "@tauri-apps/plugin-log";
 
-const APP_ROOTS: ReadonlyArray<[string, PackageSource]> = [
-    ['/media/developer/apps/usr/palm/applications', 'developer'],
-    ['/media/cryptofs/apps/usr/palm/applications', 'store'],
-    ['/usr/palm/applications', 'system'],
-];
-
-const SCAN_MARKER = '@@stvqa-app@@';
-
 const ICON_SCAN_MARKER = '@@stvqa-icons@@';
 
 const IMAGE_NAME = /\.(png|jpe?g|webp|gif)$/i;
-
-const SOURCE_ORDER: Record<PackageSource, number> = {developer: 0, store: 1, system: 2};
-
-function sourceForFolder(folderPath: string): PackageSource {
-    for (const [root, source] of APP_ROOTS) {
-        if (folderPath.startsWith(`${root}/`)) return source;
-    }
-    return 'system';
-}
-
-function comparePackages(a: PackageInfo, b: PackageInfo): number {
-    const rank = SOURCE_ORDER[a.source ?? 'system'] - SOURCE_ORDER[b.source ?? 'system'];
-    if (rank !== 0) return rank;
-    // Most of the system entries are hidden stubs — keep the ones the TV actually shows on top.
-    const hidden = Number(a.visible === false) - Number(b.visible === false);
-    if (hidden !== 0) return hidden;
-    return (a.title || a.id).localeCompare(b.title || b.id);
-}
 
 @Injectable({
     providedIn: 'root'
@@ -63,24 +32,15 @@ function comparePackages(a: PackageInfo, b: PackageInfo): number {
 export class AppManagerService {
 
     private packagesSubjects: Map<string, Subject<PackageInfo[] | null>>;
-    private allPackagesSubjects: Map<string, Subject<PackageInfo[] | null>>;
 
     constructor(private luna: RemoteLunaService, private cmd: RemoteCommandService, private file: RemoteFileService,
                 private localFile: LocalFileService, private deviceManager: DeviceManagerService,
-                private lgRemote: LgRemoteService, private iconCache: IconCacheService) {
+                private iconCache: IconCacheService) {
         this.packagesSubjects = new Map();
-        this.allPackagesSubjects = new Map();
     }
 
     packages$(device: Device): Observable<PackageInfo[] | null> {
         return this.obtainSubject(device);
-    }
-
-    /**
-     * Every app on the TV — developer, LG Content Store and preloaded system apps.
-     */
-    allPackages$(device: Device): Observable<PackageInfo[] | null> {
-        return this.obtainSubject(device, true);
     }
 
     async load(device: Device): Promise<PackageInfo[]> {
@@ -97,30 +57,6 @@ export class AppManagerService {
             });
     }
 
-    async loadAll(device: Device): Promise<PackageInfo[]> {
-        const subject = this.obtainSubject(device, true);
-        return this.listAll(device)
-            .then(pkgs => {
-                subject.next(pkgs);
-                return pkgs;
-            })
-            .catch((error: any) => {
-                subject.error(error);
-                this.allPackagesSubjects.delete(device.name);
-                return [];
-            });
-    }
-
-    /**
-     * Reloads the developer list, plus the full list when it has been requested at least once.
-     */
-    async refresh(device: Device): Promise<void> {
-        await this.load(device);
-        if (this.allPackagesSubjects.has(device.name)) {
-            await this.loadAll(device);
-        }
-    }
-
     async list(device: Device): Promise<PackageInfo[]> {
         return this.luna.call(device, 'luna://com.webos.applicationManager/dev/listApps')
             .catch((e) => {
@@ -131,49 +67,6 @@ export class AppManagerService {
             })
             .then(resp => resp['apps'] as RawPackageInfo[])
             .then((result) => result.map(info => this.toPackageInfo(info, 'developer')));
-    }
-
-    /**
-     * Lists every app installed on the TV, not only the ones sideloaded in dev mode.
-     *
-     * The full list comes from SSAP (`ssap://com.webos.applicationManager/listApps` on the remote
-     * socket) — the same call the TV's own launcher makes, so it returns system and Content Store
-     * apps too. `dev/listApps` over SSH is scoped to /media/developer, and the unrestricted Luna
-     * `listApps` is root-only. If SSAP is unreachable (TV not paired, port closed) we fall back to
-     * reading the `appinfo.json` of every app folder over SSH.
-     */
-    async listAll(device: Device): Promise<PackageInfo[]> {
-        const errors: any[] = [];
-        const [developer, ssapApps] = await Promise.all([
-            this.list(device).catch((e) => {
-                console.warn('listAll: dev/listApps failed', e);
-                errors.push(e);
-                return [] as PackageInfo[];
-            }),
-            this.lgRemote.listApps(device).catch((e) => {
-                console.warn('listAll: SSAP listApps failed, falling back to folder scan', e);
-                errors.push(e);
-                return [] as SsapApp[];
-            }),
-        ]);
-        let everything = ssapApps.map(app => this.fromSsapApp(app));
-        if (!everything.length) {
-            everything = await this.scanAppFolders(device, errors);
-        }
-        const byId = new Map<string, PackageInfo>();
-        for (const pkg of everything) {
-            byId.set(pkg.id, pkg);
-        }
-        for (const pkg of developer) {
-            // The full list knows where the app actually lives, so its source wins — `list()` can
-            // fall back to the unrestricted listApps on rooted TVs, which also reports store apps.
-            const known = byId.get(pkg.id);
-            byId.set(pkg.id, {...known, ...pkg, source: known?.source ?? 'developer'});
-        }
-        if (byId.size === 0 && errors.length) {
-            throw errors[0];
-        }
-        return Array.from(byId.values()).sort(comparePackages);
     }
 
     async info(device: Device, id: string): Promise<PackageInfo | null> {
@@ -197,37 +90,14 @@ export class AppManagerService {
         } else {
             const ipkPath = await this.tempDownloadIpk(device, localPath, progress);
             try {
-                await this.devInstall(device, ipkPath, progress);
+                await this.devInstall(device, ipkPath);
             } finally {
                 await this.file.rm(device, ipkPath, false);
             }
         }
         const icons = await this.applyEnvironmentIcons(device, progress);
-        this.refresh(device).catch(noop);
+        this.load(device).catch(noop);
         return icons;
-    }
-
-    async installByManifest(device: Device, manifest: PackageManifest, progress?: InstallProgressHandler): Promise<void> {
-        const hasHbChannel = await this.deviceManager.getHbChannelConfig(device).then(() => true)
-            .catch(() => false);
-        if (hasHbChannel) {
-            try {
-                await this.hbChannelInstall(device, manifest.ipkUrl, manifest.ipkHash?.sha256, progress);
-                await this.applyEnvironmentIcons(device, progress);
-                await this.refresh(device).catch(noop);
-                return;
-            } catch (e) {
-                // Never attempt to do default install, if we are reinstalling hbchannel
-                if (e instanceof InstallError || manifest.id === APP_ID_HBCHANNEL) {
-                    throw e;
-                }
-            }
-        }
-        const path = await this.tempDownloadIpk(device, new URL(manifest.ipkUrl), progress);
-        await this.devInstall(device, path, progress)
-            .then(() => this.applyEnvironmentIcons(device, progress))
-            .then(() => this.refresh(device).catch(noop))
-            .finally(() => this.file.rm(device, path, false));
     }
 
     /**
@@ -473,7 +343,7 @@ export class AppManagerService {
                 throw e;
             })))/* Unsubscribe when failed, and throw the error */)
         );
-        await this.refresh(device);
+        await this.load(device);
     }
 
     async launch(device: Device, appId: string, params?: Record<string, any>): Promise<void> {
@@ -492,62 +362,11 @@ export class AppManagerService {
             });
     }
 
-    async checkIncompatibility(device: Device, item: RepositoryItem): Promise<IncompatibleReason[] | null> {
-        return Promise.all([
-            this.deviceManager.getDeviceInfo(device).catch(() => undefined),
-            this.deviceManager.getHbChannelConfig(device).catch((e): Partial<HomebrewChannelConfiguration> | undefined => {
-                if (e instanceof LunaServiceNotFoundError) {
-                    return {root: false};
-                }
-                return undefined;
-            })
-        ]).then(([info, hbConfig]) => item.checkIncompatibility(info, hbConfig));
-    }
-
-    async findInstallLocation(device: Device, id: string): Promise<'developer' | 'cryptofs' | 'system' | null> {
-        if (device.username === 'root') {
-            type AppInfo = { appInfo: { folderPath: string; systemApp?: boolean; } };
-            return this.luna.call<AppInfo>(device, 'luna://com.webos.service.applicationManager/getAppInfo',
-                {id}, false, true).then(info => {
-                if (info.appInfo.systemApp) {
-                    return 'system';
-                } else if (info.appInfo.folderPath.startsWith('/media/developer/')) {
-                    return 'developer';
-                } else {
-                    return 'cryptofs';
-                }
-            }).catch(() => null);
-        } else {
-            const appInfo = await this.info(device, id);
-            // App can be found in developer mode partition
-            if (appInfo) {
-                return 'developer';
-            }
-            // App exists, so it must be in cryptofs
-            type AppLoadStatus = { exist: boolean };
-            const status = await this.luna.call<AppLoadStatus>(device,
-                'luna://com.webos.service.applicationManager/getAppLoadStatus', {appId: id}, true, true)
-                .catch(async (e): Promise<AppLoadStatus> => {
-                    if (e instanceof LunaUnknownMethodError) {
-                        // We have no way but to try launching the app
-                        return this.launch(device, id).then(() => ({exist: true}))
-                            .catch(() => ({exist: false}));
-                    }
-                    return ({exist: false});
-                });
-            if (status.exist) {
-                return 'cryptofs';
-            }
-            return null;
-        }
-    }
-
-    private obtainSubject(device: Device, all: boolean = false): Subject<PackageInfo[] | null> {
-        const subjects = all ? this.allPackagesSubjects : this.packagesSubjects;
-        let subject = subjects.get(device.name);
+    private obtainSubject(device: Device): Subject<PackageInfo[] | null> {
+        let subject = this.packagesSubjects.get(device.name);
         if (!subject) {
             subject = new BehaviorSubject<PackageInfo[] | null>(null);
-            subjects.set(device.name, subject);
+            this.packagesSubjects.set(device.name, subject);
         }
         return subject;
     }
@@ -559,57 +378,6 @@ export class AppManagerService {
      */
     private toPackageInfo(info: RawPackageInfo, source: PackageSource): PackageInfo {
         return {...info, source};
-    }
-
-    private fromSsapApp(app: SsapApp): PackageInfo {
-        const folderPath = app.folderPath ?? '';
-        // `icon` is an https URL on the TV's own port 3001, served with a self-signed certificate
-        // the webview refuses; `largeIcon` keeps the plain file name we can read back over SFTP.
-        const localIcon = [app.largeIcon, app.icon].find(v => !!v && !/^https?:\/\//i.test(v)) ?? '';
-        return {
-            id: app.id,
-            title: app.title || app.id,
-            type: app.type ?? '',
-            vendor: app.vendor ?? '',
-            version: app.version ?? '',
-            icon: localIcon,
-            folderPath,
-            source: sourceForFolder(folderPath),
-            visible: app.visible,
-        };
-    }
-
-    /**
-     * Reads the `appinfo.json` of every app folder on the TV. A folder that can't be listed (for
-     * example /media/cryptofs on a locked-down build) is skipped, with its error pushed to `errors`.
-     */
-    private async scanAppFolders(device: Device, errors: any[]): Promise<PackageInfo[]> {
-        const results: PackageInfo[] = [];
-        for (const [root, source] of APP_ROOTS) {
-            const command = `for d in ${root}/*/; do if [ -f "$d/appinfo.json" ]; then echo "${SCAN_MARKER}$d"; cat "$d/appinfo.json"; echo ""; fi; done; true`;
-            const output = await this.cmd.exec(device, command, 'utf-8').catch((e) => {
-                console.warn(`listAll: failed to scan ${root}`, e);
-                errors.push(e);
-                return '';
-            });
-            for (const chunk of output.split(SCAN_MARKER).slice(1)) {
-                const breakAt = chunk.indexOf('\n');
-                if (breakAt < 0) continue;
-                const folderPath = chunk.substring(0, breakAt).trim().replace(/\/+$/, '');
-                let info: RawPackageInfo;
-                try {
-                    info = JSON.parse(chunk.substring(breakAt + 1));
-                } catch (e) {
-                    console.warn(`listAll: unreadable appinfo.json in ${folderPath}`, e);
-                    continue;
-                }
-                if (!info?.id) continue;
-                // The folder we found it in wins: appinfo.json rarely carries folderPath, and when
-                // it does it's the path from the build machine.
-                results.push(this.toPackageInfo({...info, folderPath}, source));
-            }
-        }
-        return results;
     }
 
     private async tempDownloadIpk(device: Device, location: string | URL, progress?: InstallProgressHandler): Promise<string> {
@@ -643,7 +411,7 @@ export class AppManagerService {
         return targetPath;
     }
 
-    private async devInstall(device: Device, path: string, progress?: InstallProgressHandler): Promise<void> {
+    private async devInstall(device: Device, path: string): Promise<void> {
         console.log(`[Install] Starting dev install on ${device.name}: ${path}`);
         const INSTALL_TIMEOUT = 300000; // 5 minutes timeout
 

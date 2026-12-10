@@ -12,7 +12,7 @@ import {noop} from 'rxjs';
 export class AppComponent {
 
   constructor(
-    private deviceManager: DeviceManagerService,
+    deviceManager: DeviceManagerService,
     private location: Location,
     private router: Router,
   ) {

@@ -46,7 +46,6 @@ export class AndroidTvDevicesComponent implements OnInit {
         delete: () => this.removeAll(),
         'check-one': dev => this.check(dev),
         'disconnect-one': dev => this.disconnectOne(dev),
-        'edit-one': dev => this.editDevice(dev),
         'remove-one': dev => this.removeDevice(dev),
     };
 

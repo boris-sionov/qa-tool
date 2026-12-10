@@ -1,15 +1,12 @@
 import {AppConfig} from '../../environments/environment';
-import {Component, Injector, OnDestroy, OnInit, ViewChild} from '@angular/core';
+import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {noop, Observable, Subscription} from 'rxjs';
 import {Device, PackageInfo, RawPackageInfo} from '../types';
-import {AppManagerService, DeviceManagerService, RepositoryItem} from '../core/services';
+import {AppManagerService, DeviceManagerService} from '../core/services';
 import {IconStampResult} from '../core/services/app-manager.service';
-import {fetch as tauriFetch} from '@tauri-apps/plugin-http';
-import {RemoteFileService} from '../core/services/remote-file.service';
 import {MessageDialogComponent} from '../shared/components/message-dialog/message-dialog.component';
 import {ProgressDialogComponent} from '../shared/components/progress-dialog/progress-dialog.component';
-import {keyBy} from 'lodash';
 import {open as showOpenDialog} from '@tauri-apps/plugin-dialog';
 import {open as openUrl} from '@tauri-apps/plugin-shell';
 import {basename, downloadDir} from "@tauri-apps/api/path";
@@ -23,8 +20,6 @@ const LG_TABS: BuildTab[] = [
     {label: 'UAT', kinds: [{label: 'UAT', match: /lg-webos-uhd-uat-.*\.ipk$/i}]},
 ];
 import {HbchannelRemoveComponent} from "./hbchannel-remove/hbchannel-remove.component";
-import {DetailsComponent} from "./details/details.component";
-import {InstalledComponent} from "./installed/installed.component";
 import {InstallSource} from '../shared/components/install-menu/install-menu.component';
 
 @Component({
@@ -40,8 +35,6 @@ export class AppsComponent implements OnInit, OnDestroy {
     device: Device | null = null;
     devices$?: Observable<Device[]|null>;
 
-    @ViewChild('installedComponent') installedComponent?: InstalledComponent;
-
     private deviceSubscription?: Subscription;
     private packagesSubscription?: Subscription;
 
@@ -49,7 +42,6 @@ export class AppsComponent implements OnInit, OnDestroy {
         public deviceManager: DeviceManagerService,
         private modalService: NgbModal,
         private appManager: AppManagerService,
-        private fileService: RemoteFileService,
     ) {
     }
 
@@ -111,9 +103,18 @@ export class AppsComponent implements OnInit, OnDestroy {
         if (build) await this.installIpk(build.path);
     }
 
+    /** An IPK dropped on the page; `<app-package-drop>` has already checked it is one. */
+    onDrop(paths: string[]): void {
+        void this.installIpk(paths[0]);
+    }
+
+    /** An install is running — its dialog may have been closed with the X, so a second must not start. */
+    private installing = false;
+
     private async installIpk(path: string): Promise<void> {
-        if (!this.device) return;
-        const progress = ProgressDialogComponent.open(this.modalService);
+        if (!this.device || this.installing) return;
+        this.installing = true;
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const component = progress.componentInstance as ProgressDialogComponent;
         let icons: IconStampResult | undefined;
         try {
@@ -123,6 +124,7 @@ export class AppsComponent implements OnInit, OnDestroy {
             console.warn(e);
             this.handleInstallationError(await basename(path), e as Error);
         } finally {
+            this.installing = false;
             progress.close(true);
         }
         // The install itself worked; say so when the environment icon didn't follow, instead of
@@ -168,39 +170,6 @@ export class AppsComponent implements OnInit, OnDestroy {
         openUrl(`http://${this.device.host}:9998`).then(noop);
     }
 
-    async changeAppIcon(pkg: RawPackageInfo): Promise<void> {
-        if (!this.device) return;
-        const path = await showOpenDialog({
-            filters: [{name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']}],
-            multiple: false,
-            defaultPath: '/Users/borissionov/Privet/FreeTV/LG icons',
-        });
-        if (!path) return;
-        const iconPath = `${pkg.folderPath}/${pkg.icon}`;
-        const progress = ProgressDialogComponent.open(this.modalService);
-        try {
-            const component = progress.componentInstance as ProgressDialogComponent;
-            component.update('Removing old icon...', 0);
-            await this.fileService.rm(this.device, iconPath, false);
-
-            component.update('Uploading new icon...', 50);
-            await this.fileService.put(this.device, iconPath, path);
-
-            component.update('Reloading apps...', 90);
-            await this.appManager.refresh(this.device);
-            this.installedComponent?.forceReloadIcon(pkg.id);
-        } catch (e) {
-            MessageDialogComponent.open(this.modalService, {
-                title: 'Failed to change icon',
-                message: (e as Error).message,
-                error: e as Error,
-                positive: 'Close',
-            });
-        } finally {
-            progress.close(true);
-        }
-    }
-
     async removePackage(pkg: RawPackageInfo): Promise<boolean> {
         if (!this.device) return false;
         const confirm = MessageDialogComponent.open(this.modalService, {
@@ -236,70 +205,6 @@ export class AppsComponent implements OnInit, OnDestroy {
         } finally {
             progress.close(true);
         }
-    }
-
-    async installPackage(item: RepositoryItem, channel: 'stable' | 'beta' = 'stable'): Promise<boolean> {
-        const device = this.device;
-        if (!device) return false;
-        const progress = ProgressDialogComponent.open(this.modalService);
-        try {
-            const installLocation = await this.appManager.findInstallLocation(device, item.id).catch(() => null);
-            if (installLocation && installLocation !== 'developer') {
-                MessageDialogComponent.open(this.modalService, {
-                    title: `Cannot install ${item.title}`,
-                    message: `Another app with the same ID is already installed. If it was install by LG Content Store, you need to uninstall it first.`,
-                    positive: 'Close',
-                });
-                return false;
-            }
-            const incompatible = await this.appManager.checkIncompatibility(device, item);
-            if (incompatible) {
-                const incompatibleConfirm = MessageDialogComponent.open(this.modalService, {
-                    title: 'Incompatible App',
-                    message: `App ${item.title} is marked not compatible with ${device.name}. It may not work properly or not at all.`,
-                    positive: 'Install Anyway',
-                    positiveStyle: 'danger',
-                    negative: 'Cancel',
-                    autofocus: 'negative',
-                });
-                if (!await incompatibleConfirm.result.catch(() => false)) {
-                    return false;
-                }
-            }
-            const manifest = channel === 'stable' ? item.manifest : item.manifestBeta;
-            if (!manifest) {
-                MessageDialogComponent.open(this.modalService, {
-                    title: `Failed to install ${item.title}`,
-                    message: `No manifest found for ${item.title} in channel ${channel}`,
-                    positive: 'Close',
-                });
-                return false;
-            }
-            const component = progress.componentInstance as ProgressDialogComponent;
-            await this.appManager.installByManifest(device, manifest,
-                (progress, statusText) => component.update(statusText, progress));
-            return true;
-        } catch (e: any) {
-            this.handleInstallationError(item.title, e as Error);
-            return false;
-        } finally {
-            progress.close(true);
-        }
-    }
-
-    openDetails(item: RepositoryItem): void {
-        const modalRef = this.modalService.open(DetailsComponent, {
-            size: 'lg',
-            scrollable: true,
-            injector: Injector.create({
-                providers: [
-                    {provide: RepositoryItem, useValue: item},
-                    {provide: 'device', useValue: this.device},
-                ],
-            }),
-        });
-        const component = modalRef.componentInstance as DetailsComponent;
-        component.parent = this;
     }
 
     private handleInstallationError(name: string, e: Error) {

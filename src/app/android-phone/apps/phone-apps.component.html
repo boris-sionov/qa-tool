@@ -14,6 +14,14 @@
               title="Save the phone's logcat to a file">
         <i class="bi bi-file-earmark-text"></i>Pull logs
       </button>
+      <button class="btn btn-outline-light text-nowrap install-btn" type="button" (click)="collectLogs()"
+              title="Clear the phone's log, watch it live while you reproduce a bug, then save it">
+        <i class="bi bi-terminal"></i>Collect logs
+      </button>
+      <button class="btn btn-outline-light text-nowrap install-btn" type="button" (click)="screenshot()"
+              title="Save a PNG of the phone's screen to Downloads">
+        <i class="bi bi-camera"></i>Screenshot
+      </button>
       <app-install-menu [sources]="installSources" (choose)="installApk()"></app-install-menu>
     </div>
   </div>
@@ -55,6 +63,11 @@
                   <i class="bi bi-play-fill"></i>
                   <span>Launch</span>
                 </button>
+                <a class="app-action secondary" aria-label="Logs" routerLink="../logs"
+                   [queryParams]="{pkg: pkg.id, name: pkg.name, serial: serial}">
+                  <i class="bi bi-terminal"></i>
+                  <span>Logs</span>
+                </a>
                 <button class="app-action warning" type="button" aria-label="Kill" (click)="kill(pkg)">
                   <i class="bi bi-stop-fill"></i>
                   <span>Kill</span>
@@ -70,5 +83,6 @@
       </section>
     }
   </div>
+  <app-package-drop platform="android-phone" [deviceName]="phoneName" (files)="onDrop($event)"></app-package-drop>
 </div>
 }

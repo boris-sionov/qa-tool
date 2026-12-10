@@ -1,6 +1,5 @@
 [default]
 description = "Default permissions for the plugin"
 permissions = [
-  "allow-status",
-  "allow-token"
+  "allow-status"
 ]

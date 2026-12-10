@@ -54,7 +54,6 @@ export class TizenDevicesComponent implements OnInit {
         disconnect: () => this.disconnectAll(),
         'check-one': dev => this.check(dev),
         'disconnect-one': dev => this.sdb.disconnect(tizenSerial(dev)),
-        'edit-one': dev => this.editDevice(dev),
         'remove-one': dev => this.removeDevice(dev),
     };
 

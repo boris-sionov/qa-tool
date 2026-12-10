@@ -2,7 +2,6 @@ import {NgModule} from '@angular/core';
 import {AppConfig} from '../environments/environment';
 import {RouterModule, Routes} from '@angular/router';
 import {LgComponent} from './lg/lg.component';
-import {NavMoreComponent} from './lg/nav-more/nav-more.component';
 
 const routes: Routes = [
     {
@@ -14,12 +13,8 @@ const routes: Routes = [
         component: LgComponent,
         children: [
             {path: 'apps', loadChildren: () => import('./apps').then(m => m.AppsModule)},
-            {path: 'files', loadChildren: () => import('./files').then(m => m.FilesModule)},
-            {path: 'terminal', loadChildren: () => import('./terminal').then(m => m.TerminalModule)},
-            {path: 'debug', loadChildren: () => import('./debug').then(m => m.DebugModule)},
             {path: 'info', loadChildren: () => import('./info').then(m => m.InfoModule)},
             {path: 'devices', loadComponent: () => import('./devices/devices.component').then(m => m.DevicesComponent)},
-            {path: 'nav-more', component: NavMoreComponent},
             {path: '', redirectTo: 'apps', pathMatch: 'full'},
         ]
     },

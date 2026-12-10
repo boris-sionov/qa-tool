@@ -4,22 +4,12 @@ import {homeDir} from '@tauri-apps/api/path';
 import {open as showOpenDialog} from '@tauri-apps/plugin-dialog';
 import {DeviceProvider, DeviceInfo, Platform, PlatformApp, PlatformDevice} from '../models/device-provider.interface';
 
-export interface SdbDevice {
-    serial: string;
-    state: string;
-}
-
 export interface SdbAppInfo {
     id: string;
     name: string;
     versionName?: string | null;
     runtimeId?: string | null;
     tizenId?: string | null;
-}
-
-export interface TizenInfoEntry {
-    key: string;
-    value: string;
 }
 
 export interface InstallProgress {
@@ -156,13 +146,6 @@ export class SdbService implements DeviceProvider {
         return invoke<string>('plugin:adb-manager|tizen_install', {serial: s, filePath});
     }
 
-    async signAndInstall(_serial: string, _filePath: string, _profileName: string): Promise<string> {
-        throw new Error(
-            'Sign & Install requires Tizen CLI tools (Tizen Studio or VS Code Tizen Extension).\n' +
-            'Use "Install" with a pre-signed package instead.'
-        );
-    }
-
     async uninstall(serial: string, appId: string, _runtimeId?: string | null): Promise<string> {
         const s = this.normalizeSerial(serial);
         return invoke<string>('plugin:adb-manager|tizen_uninstall', {serial: s, appId});
@@ -230,34 +213,6 @@ export class SdbService implements DeviceProvider {
         return invoke<number>('plugin:adb-manager|tizen_debug', {serial: s, appId});
     }
 
-    // -----------------------------------------------------------------------
-    // Device info helpers
-    // -----------------------------------------------------------------------
-
-    async getDeviceDuid(serial: string): Promise<string> {
-        const s = this.normalizeSerial(serial);
-        return invoke<string>('plugin:adb-manager|tizen_get_duid', {serial: s});
-    }
-
-    async shell(serial: string, command: string): Promise<string> {
-        const s = this.normalizeSerial(serial);
-        return invoke<string>('plugin:adb-manager|tizen_shell', {serial: s, command});
-    }
-
-    async tizenDaemonCommand(serial: string, command: string): Promise<string> {
-        const s = this.normalizeSerial(serial);
-        return invoke<string>('plugin:adb-manager|tizen_daemon_command', {serial: s, command});
-    }
-
-    // -----------------------------------------------------------------------
-    // Certificate / profile management
-    // These require Tizen CLI tools and cannot run without Tizen Studio.
-    // -----------------------------------------------------------------------
-
-    async getCertificateProfiles(): Promise<string[]> {
-        return [];
-    }
-
     /** What the WGT's `config.xml` says about itself, without installing anything. */
     async readWgtInfo(filePath: string): Promise<TizenWgtInfo> {
         return invoke<TizenWgtInfo>('plugin:adb-manager|tizen_read_wgt_info', {filePath});
@@ -310,41 +265,6 @@ export class SdbService implements DeviceProvider {
         return invoke('plugin:adb-manager|tizen_open_device_manager', {studioPath});
     }
 
-    async isTizenCliAvailable(): Promise<boolean> {
-        return false;
-    }
-
-    async getBundledDistributorCerts(): Promise<{publicCert: string; partnerCert: string; password: string}> {
-        throw new Error('Certificate management requires the Tizen Extension for VS Code.');
-    }
-
-    async createAuthorCert(_opts: {
-        name: string; password: string; email?: string;
-        country?: string; organization?: string; department?: string;
-    }): Promise<string> {
-        throw new Error('Certificate creation requires the Tizen Extension for VS Code.');
-    }
-
-    async createProfile(_opts: {
-        name: string; author: string; authorPassword: string;
-        distributor: string; distributorPassword: string;
-        distributor2?: string; distributor2Password?: string; active: boolean;
-    }): Promise<void> {
-        throw new Error('Profile management requires the Tizen Extension for VS Code.');
-    }
-
-    async setActiveProfile(_name: string): Promise<void> {
-        throw new Error('Profile management requires the Tizen Extension for VS Code.');
-    }
-
-    async deleteProfile(_name: string): Promise<void> {
-        throw new Error('Profile management requires the Tizen Extension for VS Code.');
-    }
-
-    async getActiveProfile(): Promise<string | null> {
-        return null;
-    }
-
     // -----------------------------------------------------------------------
     // File chooser
     // -----------------------------------------------------------------------
@@ -356,10 +276,4 @@ export class SdbService implements DeviceProvider {
         });
     }
 
-    async openP12Chooser(): Promise<string | null> {
-        return showOpenDialog({
-            filters: [{name: 'PKCS#12 certificate', extensions: ['p12']}],
-            multiple: false,
-        });
-    }
 }
