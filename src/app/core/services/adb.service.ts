@@ -30,64 +30,6 @@ export interface AdbPackageInfo {
     versionName: string;
 }
 
-// Friendly names keyed by package ID
-const APP_NAME_MAP: Record<string, string> = {
-    'tv.freetv.androidtv': 'FreeTV',
-    'tv.freetv.androidtv.uat': 'FreeTV UAT',
-    'tv.freetv.portal.preprod': 'FreeTV UAT',
-    'il.co.stingtv.atv': 'StingTV',
-    'il.co.stingtv.staging': 'StingTV Staging',
-    'com.stingtv.androidtv': 'StingTV',
-    'com.stingtv.androidtv.staging': 'StingTV Staging',
-    'il.co.yes.yesplus': 'Yes+',
-    'com.yes.yestv': 'Yes+',
-    'tv.yes.androidtv': 'Yes+',
-    'il.co.partnertv.atv': 'PartnerTV',
-    'il.co.partnertv.atv.staging': 'PartnerTV Staging',
-    'tv.partner.androidtv': 'PartnerTV',
-    'tv.partner.androidtv.staging': 'PartnerTV Staging',
-    'com.cellcom.cellcom_tv': 'CellcomTV',
-    'tv.cellcom.androidtv': 'CellcomTV',
-    'tv.cellcom.androidtv.stg': 'CellcomTV STG',
-    'com.hot.stb': 'Hot',
-    'il.co.hotnet.stb': 'Hot',
-    'com.hot.nexttv': 'NextTV',
-    'il.co.hot.nexttv': 'NextTV',
-    'com.disney.disneyplus': 'Disney+',
-    'com.warnermedia.max': 'HBO',
-    'com.hbo.hbomax': 'HBO',
-    'com.netflix.mediaclient': 'Netflix',
-    'com.amazon.venezia': 'Amazon',
-    'com.apple.appletv': 'Apple TV+',
-};
-
-function friendlyName(packageId: string): string {
-    return APP_NAME_MAP[packageId] ?? packageId;
-}
-
-const WHITELISTED_APPS = [
-    'FreeTV', 'FreeTV UAT',
-    'StingTV', 'StingTV Staging',
-    'Yes+',
-    'PartnerTV', 'PartnerTV Staging',
-    'CellcomTV', 'CellcomTV STG',
-    'Hot', 'NextTV',
-    'Disney+', 'HBO', 'Netflix', 'Amazon', 'Apple TV+',
-];
-
-// Fallback Google Play Store icon URLs for apps that don't extract properly
-const BRAND_ORDER = ['FreeTV', 'Yes', 'Sting', 'Partner', 'Cellcom', 'Hot', 'NextTV', 'Disney+', 'HBO', 'Netflix', 'Amazon', 'Apple TV+'];
-
-function appSortKey(name: string): number {
-    for (let i = 0; i < BRAND_ORDER.length; i++) {
-        if (name.toLowerCase().includes(BRAND_ORDER[i].toLowerCase())) {
-            const isVariant = name.includes('UAT') || name.includes('Staging') || name.includes('STG');
-            return i * 10 + (isVariant ? 1 : 0);
-        }
-    }
-    return 999;
-}
-
 @Injectable({providedIn: 'root'})
 export class AdbService implements DeviceProvider {
 

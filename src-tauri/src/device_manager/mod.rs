@@ -10,17 +10,10 @@ mod manager;
 mod novacom;
 mod privkey;
 
-#[derive(PartialEq, Eq, Hash)]
-pub struct DeviceSessionToken {
-    pub name: String,
-    pub id: Option<String>,
-}
-
 #[derive(Default)]
 pub struct DeviceManager {
     ssh_dir: Mutex<Option<PathBuf>>,
     conf_dir: Mutex<Option<PathBuf>>,
-    devices: Mutex<Vec<Device>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -83,14 +76,6 @@ pub enum DeviceFileTransfer {
     Stream,
     #[serde(rename = "sftp")]
     Sftp,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceCheckConnection {
-    pub ssh_22: bool,
-    pub ssh_9922: bool,
-    pub key_server: bool,
 }
 
 #[cfg(feature = "karma")]

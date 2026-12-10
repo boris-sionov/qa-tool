@@ -102,7 +102,7 @@ the version of the last merge. `APP_VERSION` says so instead of passing for that
 (`v1.36.0`). There is **no update prompt**: `UpdateService` (`core/services/update.service.ts`) can
 fetch the latest release and compare semver, but nothing calls it — wiring it up is separate work.
 
-`APP_VERSION` is displayed in the platform-selector footer, the LG sidebar, and LG → More → Version.
+`APP_VERSION` is displayed in the platform-selector footer, and the LG sidebar.
 
 ### Update Notice
 
@@ -132,7 +132,7 @@ Lite**. Two switches, both set by that script and by CI:
 
 What Lite hides: Android TV *Install from library*, Samsung and LG *From Confluence*, the Samsung
 *Remote*, the VIDAA FreeTV preset picker, and **Android Phone** entirely (chips, home tile, route).
-LG lists developer apps only in every build, so no TV ever shows the SSAP pairing prompt. The Rust
+LG lists developer apps only in every build, so no TV ever shows a pairing prompt. The Rust
 commands stay compiled in; only the UI is gated.
 
 `release.yml` builds both variants for every target (`variant: full | minimal` in the matrix).
@@ -244,8 +244,8 @@ Angular UI
     └── LG WebOS (old arch, NOT in factory)
             ├── DeviceManager    ← SSH device store + key management
             ├── SessionManager   ← SSH connection pool (r2d2 + libssh-rs)
-            ├── RemoteCommandService / RemoteLunaService / RemoteShellService
-            └── Rust plugins: remote-command, remote-shell, remote-file, dev-mode, lg-remote
+            ├── RemoteCommandService / RemoteLunaService / RemoteFileService
+            └── Rust plugins: remote-command, remote-file, dev-mode
 ```
 
 `DeviceProviderFactory.get()` **throws** for `webos` — check `supports(platform)` first in any
@@ -257,12 +257,10 @@ code path that may see all three platforms.
 |-----------------|--------|--------|
 | `device-manager` | `plugins/device.rs` | LG device store |
 | `remote-command` | `plugins/cmd.rs` | LG SSH exec / Luna |
-| `remote-shell` | `plugins/shell.rs` | LG PTY shells |
 | `remote-file` | `plugins/file.rs` | LG SFTP |
 | `dev-mode` | `plugins/devmode.rs` | LG dev-mode token |
 | `local-file` | `plugins/local_file.rs` | Host filesystem |
 | `adb-manager` | `plugins/samsung_tizen.rs` | **Both** Android TV ADB *and* Tizen SDB |
-| `lg-remote` | `plugins/lg_remote.rs` | LG remote-control keys |
 | `vidaa` | `plugins/vidaa.rs` | VIDAA DevKit relay session |
 
 **Key insight:** `plugins/adb.rs`, `apk_library.rs` and `confluence.rs` are helper modules whose
@@ -348,6 +346,20 @@ nothing else. The button goes to a route (`[link]`, relative to the page; VIDAA'
 the connect form is) or tells the page to open its own add flow (`(add)`, on the Manage pages). Do not
 write a page-local "no device" block or vary the wording.
 
+### Drop To Install
+
+Dropping a package on the Apps page of Android TV, Android Phone, Samsung or LG installs it, through
+the same method as Install → From file. `<app-package-drop platform="…">` (`shared/components/package-drop/`)
+listens to Tauri's native drag-drop events — the only way the webview gets file paths, which is why
+`dragDropEnabled` is `true` in `tauri.conf.json` (it was `false` until 2026-12-10; nothing uses HTML5
+drag) — and checks the files while still hovering: green "Drop to install on <device>" or red with the
+reason, and a rejected drop does nothing. The rules are `shared/package-kinds.ts` (`checkDroppedFiles`,
+specced): Android TV `.apk`; phone `.apk` / `.xapk`, several at once; Samsung `.wgt` / `.tmg` / `.tpk`;
+LG `.ipk`; one file per drop except on the phone. By extension only, like the picker's filter. Ignored
+with no device open or a dialog up. A page's `onDrop(paths)` calls its install-by-path method, so a new
+platform needs the rule, the component in its template and that method. VIDAA has no files.
+**Not tried with a real drag yet** — it needs a person dragging in the running app.
+
 ### Spinners
 
 One component, `<app-spinner>` (`shared/components/spinner/`): the rounded square of the platform
@@ -364,7 +376,7 @@ import `SpinnerComponent`; modules get it through `SharedModule`.
 ```
 /                   → PlatformSelectorModule  (lazy)
 /lg                 → LgComponent (eager) + lazy child modules:
-    apps / files / terminal / debug / info / devices  (+ nav-more, eager)
+    apps / info / devices
 /android-tv         → AndroidTvModule  (lazy)
 /tizen              → TizenModule      (lazy)
 /vidaa              → VidaaModule      (lazy)
@@ -381,8 +393,9 @@ Android TV, LG, Samsung, VIDAA and Android Phone share one shape:
   filter box (`<app-list-filter>` + `matches()`), the app count (`shown/total` while filtering) and
   Reload;
 - toolbar: one **Install** button (platform extras such as Mirror / Pull logs / Disconnect sit beside it);
-- row: **Inspect** (not Android) · **Launch** · **Kill** · **Remove**. VIDAA's Kill is its self-closing
-  page, as before. There is no stress test anywhere any more.
+- row: **Inspect** (not Android) · **Launch** · **Logs** (Android TV and Android Phone) · **Kill** ·
+  **Remove**. VIDAA's Kill is its self-closing page, as before. There is no stress test anywhere any
+  more.
 
 The filter only narrows what is drawn (`shown` / `shownApps`); anything that works on the whole list,
 like Tizen's version fetch, still reads the full one. Platform order everywhere (chips and home
@@ -426,9 +439,9 @@ class MyService extends BackendClient {
 }
 ```
 
-For bidirectional streaming (PTY, log tails) use `EventChannel` (`src/app/core/event-channel.ts`).
-The Rust side opens a channel token; events flow via `token:rx` / `token:tx` / `token:closed` Tauri
-events. Used by `RemoteShellService` for WebOS PTY shells.
+For streaming from Rust (process output, the local file server) use `EventChannel`
+(`src/app/core/event-channel.ts`). The Rust side opens a channel token; events flow via `token:rx` /
+`token:tx` / `token:closed` Tauri events. Used by `RemoteCommandService` and `RemoteFileService`.
 
 ### Device State Persistence
 
@@ -1044,6 +1057,22 @@ commands with Android TV; what differs lives in `plugins/adb_phone.rs` (on `adb-
 | `brew_installed` | whether Homebrew is there (PATH, `/opt/homebrew/bin`, `/usr/local/bin`); without it the scrcpy popup starts with brew.sh's install command |
 | `scrcpy_open` | mirrors the screen in a scrcpy window; `false` when scrcpy is not installed, and the page then shows `ScrcpyHelpComponent` with the install command for the OS |
 
+**Live logs (Logs on each app row).** The same viewer Android TV uses, `LogViewerComponent`
+(`shared/components/log-viewer/`), opened at `/android-phone/logs` with route data `logsOnly: true`,
+which hides its **Network** tab. It takes `serial`, `pkg` and `name` from the URL's query params (the
+TV's Logs link passes its serial the same way), streams `adb_logcat_start` (`logcat -v threadtime`,
+only the lines of the app's pid) and has level, search, pause, clear and *Show tokens*.
+Why no Network tab: the TV debug build writes `HttpCurlLoggingInterceptor` request lines, the phone
+build does not. Checked on 2026-12-10 on a Samsung SM_S928B with `tv.freetv.mobile.android` 1.56.1 (a
+release React Native build): 0 such lines, even while an episode started playing; it logs the player
+config and tracking instead. **The UAT build (`.uat`) was not tested.** If a phone build ever prints
+the curl lines, drop `logsOnly` from the route. `maskLine` also hides session ids
+(`/sessions/<uuid>`, `sessionId=<uuid>`), which that player log carries. **Pull logs** (save to a
+file) stays. **Collect logs** (Apps toolbar, beside Pull logs) is Android TV's `CollectLogsComponent`
+(`shared/components/collect-logs/`, `kind = 'phone'` for the wording): it clears the phone's log,
+streams the whole device live (every app and the system, all lines kept in memory) and saves it to a
+file when QA clicks *I finished testing*.
+
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
 `device`. While a phone is `unauthorized`, `PhoneApprovalComponent` pops up — the same message as
@@ -1074,15 +1103,16 @@ Genymobile.scrcpy`, `sudo apt install scrcpy` — <https://scrcpy.org/>.
 - **Connection:** SSH port 22 / 9922, Ed25519 key auth
 - **App format:** IPK
 - **Architecture:** SSH connection pool (`conn_pool/`, `session_manager/`) via `libssh-rs`; Luna
-  service calls over SSH; PTY shells via `shell_manager/`
+  service calls over SSH
 - **Status:** Fully functional; planned migration to `DeviceProvider` interface
 
-#### Remote Pairing On webOS 26 (`403 … blacklisted certificate`)
-The remote control (`lg-remote`, SSAP on :3001) registers with the signed `com.lge.test` manifest
-every open-source LG remote uses. webOS 26 / firmware 43.x blacklists that certificate and answers
-`403 Pairing rejected: blacklisted certificate detected`. `connect_and_register` then pairs again
-with the unsigned manifest. Keys and launch work, but the TV withholds the `signed.permissions`, so
-SSAP `listApps` returns 401 and the apps page falls back to the developer list over SSH.
+#### Removed On 2026-12-06 (code cleanup)
+The LG **Files**, **Terminal**, **Debug** and **More** screens had no link left in the shell and are
+gone, with `RemoteShellService`, `RemoteLogService`, the `remote-shell` and `lg-remote` Rust plugins
+(SSAP remote control and its webOS 26 pairing workaround), the Homebrew repo browser
+(`AppsRepoService`, channel / details dialogs) and the xterm packages. The Homebrew Channel *install
+path* stays (`installByPath`, `getHbChannelConfig`, `hbchannel-remove`). Get any of it back from git
+history.
 
 #### Environment Icons After Install
 `AppManagerService.applyEnvironmentIcons()` runs as the last install step and overwrites the
@@ -1155,12 +1185,12 @@ Where the icon is applied differs per platform, because what each one lets us wr
 
 #### App List Icons (our list, not the TV)
 
-Every app list shows **every app the TV reports** — Samsung from `0 vd_applist` (under two dozen
-on a retail set), LG's Apps scope from `allPackages$`, Android TV from the launcher query. They
+Samsung and Android TV show **every app the TV reports** — Samsung from `0 vd_applist` (under two dozen
+on a retail set), Android TV from the launcher query. They
 used to keep only the brands `isKnownApp` matched, which silently hid whatever QA had just
 installed — `13+` among them. That whitelist is gone from `src/app/shared/known-apps.ts`, which
-now only supplies the FreeTV-first sort (`isPriorityApp`) and `appEnvironment`. LG's Developer
-scope is unchanged: it still lists sideloaded apps only.
+now only supplies the FreeTV-first sort (`isPriorityApp`) and `appEnvironment`. LG lists
+sideloaded (developer) apps only.
 
 The Tizen list draws bundled artwork per app — Disney, Netflix, yes+, HOT and the rest — because
 webOS's approach does not port: a retail Samsung TV refuses `sdb pull` from
@@ -1798,7 +1828,7 @@ All platform operations use `invoke('plugin:adb-manager|<command>', {...})`. The
 
 ### LG WebOS
 **Based on:** an open-source Tauri + Angular LG developer manager (Apache-2.0, see `LICENSE`)
-- We kept: SSH connection pooling, Luna service layer, device manager, SFTP, shell/PTY infrastructure
+- We kept: SSH connection pooling, Luna service layer, device manager, SFTP
 - We added: FreeTV/Smart TV branding, stress test, Inspect shortcut, custom dark theme, unified platform selector
 
 ### Samsung Tizen

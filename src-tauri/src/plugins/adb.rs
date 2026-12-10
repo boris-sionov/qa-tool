@@ -22,18 +22,6 @@ pub struct AdbPackageInfo {
     pub version_name: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct TizenAppInfo {
-    pub id: String,
-    pub name: String,
-    #[serde(rename = "versionName")]
-    pub version_name: String,
-    #[serde(rename = "runtimeId")]
-    pub runtime_id: Option<String>,
-    #[serde(rename = "tizenId")]
-    pub tizen_id: Option<String>,
-}
-
 // ---------------------------------------------------------------------------
 // App name / sort helpers (Android TV)
 // ---------------------------------------------------------------------------

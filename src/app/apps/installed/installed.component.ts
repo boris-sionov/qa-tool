@@ -1,13 +1,12 @@
 import {Component, Host, Input, NgZone, OnDestroy} from '@angular/core';
 import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {AppsComponent} from '../apps.component';
-import {Device, PackageInfo, PackageSource} from "../../types";
+import {Device, PackageInfo} from "../../types";
 import {Observable, Subscription} from "rxjs";
-import {AppManagerService, AppsRepoService, RepositoryItem} from "../../core/services";
+import {AppManagerService} from "../../core/services";
 import {RemoteFileService} from "../../core/services/remote-file.service";
 import {IconCacheService} from "../../core/services/icon-cache.service";
 import {LgHostedAppVersionService} from "../../core/services/lg-hosted-app-version.service";
-import {appEnvironment, isPriorityApp} from "../../shared/known-apps";
 import {Buffer} from "buffer";
 
 @Component({
@@ -21,7 +20,6 @@ export class InstalledComponent implements OnDestroy {
     device: Device | null = null;
 
     installedError?: Error;
-    repoPackages?: Record<string, RepositoryItem>;
     htmlVersions = new Map<string, string | null>();
     packages: PackageInfo[] | null = null;
     search = '';
@@ -32,7 +30,6 @@ export class InstalledComponent implements OnDestroy {
 
     constructor(
         @Host() public parent: AppsComponent,
-        private appsRepo: AppsRepoService,
         private fileService: RemoteFileService,
         public iconCache: IconCacheService,
         private ngZone: NgZone,
@@ -53,8 +50,6 @@ export class InstalledComponent implements OnDestroy {
                 this.brokenIcons.clear();
                 this.htmlVersions.clear();
                 this.packages = pkgs;
-                const strings: string[] = pkgs?.map((pkg) => pkg.id) ?? [];
-                this.appsRepo.showApps(...strings).then(apps => this.repoPackages = apps);
                 // Only the apps that end up on screen — the raw list holds the TV's whole inventory.
                 const shown = pkgs ?? [];
                 void this.loadIcons(shown);
@@ -97,26 +92,6 @@ export class InstalledComponent implements OnDestroy {
         return (pkg.source ?? 'developer') === 'developer';
     }
 
-    /** Which build this is — PreProd / UAT / Staging… — falling back to where it is installed. */
-    badgeLabel(pkg: PackageInfo): string {
-        return appEnvironment(pkg.id, pkg.title) ?? this.sourceLabel(pkg.source);
-    }
-
-    badgeClass(pkg: PackageInfo): string {
-        return appEnvironment(pkg.id, pkg.title) ? 'env' : (pkg.source ?? 'developer');
-    }
-
-    sourceLabel(source: PackageSource | undefined): string {
-        switch (source) {
-            case 'store':
-                return 'Store';
-            case 'system':
-                return 'System';
-            default:
-                return 'Dev';
-        }
-    }
-
     /**
      * The icon to draw, or nothing so the placeholder takes over.
      *
@@ -133,15 +108,6 @@ export class InstalledComponent implements OnDestroy {
     /** A URI the webview would not decode — show the placeholder rather than a broken image. */
     iconFailed(pkgId: string): void {
         this.brokenIcons.add(pkgId);
-    }
-
-    forceReloadIcon(pkgId: string): void {
-        this.brokenIcons.delete(pkgId);
-        this.iconCache.delete(pkgId);
-        const pkg = this.packages?.find(p => p.id === pkgId);
-        if (pkg && this.parent.device) {
-            void this.loadIconOnce(pkg);
-        }
     }
 
     private resolveHtmlVersion(pkg: PackageInfo): void {

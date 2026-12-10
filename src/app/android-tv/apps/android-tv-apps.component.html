@@ -75,7 +75,7 @@
                   }
                 </button>
                 <a class="app-action secondary" aria-label="Logs" routerLink="../logs"
-                   [queryParams]="{pkg: pkg.id, name: pkg.name}">
+                   [queryParams]="{pkg: pkg.id, name: pkg.name, serial: serial}">
                   <i class="bi bi-terminal"></i>
                   <span>Logs</span>
                 </a>
@@ -106,4 +106,5 @@
       </section>
     }
   </div>
+  <app-package-drop platform="android-tv" [enabled]="!!selected && !!serial" [deviceName]="selected?.name ?? ''" (files)="onDrop($event)"></app-package-drop>
 </div>

@@ -11,7 +11,7 @@ import {ProgressDialogComponent} from '../../shared/components/progress-dialog/p
 import {extractMessage} from '../../core/utils/error.utils';
 import {environmentIcon} from '../../shared/app-environment-icons';
 import {brandIcon} from '../../shared/app-brand-icons';
-import {CollectLogsComponent} from '../logs/collect-logs.component';
+import {CollectLogsComponent} from '../../shared/components/collect-logs/collect-logs.component';
 import {ApkLibraryComponent, LibraryPick} from '../library/apk-library.component';
 import {InstallSource} from '../../shared/components/install-menu/install-menu.component';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
@@ -26,7 +26,6 @@ const REPLACE_REFUSED = /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSI
     styleUrls: ['./android-tv-apps.component.scss']
 })
 export class AndroidTvAppsComponent implements OnInit, OnDestroy {
-    readonly minimal = AppConfig.minimal;
     readonly installSources: InstallSource[] = [{id: 'file', label: 'From file', icon: 'bi-folder2-open'}, ...(AppConfig.minimal ? [] : [{id: 'library', label: 'From library', icon: 'bi-collection', hint: 'A version from the shared APK library — downgrades allowed'}])];
 
     packages: AdbPackageInfo[] | null = null;
@@ -40,6 +39,8 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     pickerDevices: PickerDevice[] = [];
     private sub?: Subscription;
     private iconPaths = new Map<string, string>();
+    /** An install is running — its dialog may have been closed with the X, so a second must not start. */
+    private installing = false;
 
     constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal,
                 private checks: ConnectionCheckService) {}
@@ -58,10 +59,14 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
 
     async screenshot(): Promise<void> {
         if (!this.serial || !this.selected) return;
+        const progress = ProgressDialogComponent.open(this.modalService);
+        (progress.componentInstance as ProgressDialogComponent).update('Taking a screenshot');
         try {
             const path = await this.adb.screenshot(this.serial, this.selected.name);
+            progress.close(true);
             MessageDialogComponent.open(this.modalService, {title: 'Screenshot saved', message: path, positive: 'Close'});
         } catch (e) {
+            progress.close(true);
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to take a screenshot', message: extractMessage(e, 'Failed to take a screenshot'), positive: 'Close',
             });
@@ -179,8 +184,18 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     async installApk(): Promise<void> {
         if (!this.serial) return;
         const path = await this.adb.openApkChooser();
-        if (!path) return;
-        const progress = ProgressDialogComponent.open(this.modalService);
+        if (path) await this.installApkFile(path);
+    }
+
+    /** An APK dropped on the page; `<app-package-drop>` has already checked it is one. */
+    onDrop(paths: string[]): void {
+        void this.installApkFile(paths[0]);
+    }
+
+    private async installApkFile(path: string): Promise<void> {
+        if (!this.serial || this.installing) return;
+        this.installing = true;
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const component = progress.componentInstance as ProgressDialogComponent;
         try {
             component.update('Installing on the TV', 50);
@@ -192,6 +207,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                 title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
             });
         } finally {
+            this.installing = false;
             progress.close(true);
         }
     }
@@ -209,14 +225,15 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         if (!serial) return;
         const picker = this.modalService.open(ApkLibraryComponent, {size: 'lg', centered: true, scrollable: true});
         const pick: LibraryPick | null = await picker.result.catch(() => null);
-        if (!pick) return;
+        if (!pick || this.installing) return;
         const label = pick.kind === 'store'
             ? `Store ${pick.version}`
             : pick.kind === 'firebase'
                 ? `Firebase ${pick.build.release.version} (${pick.build.release.build})`
                 : `${pick.build.label} ${pick.build.version}${/debug/i.test(pick.build.file) ? ' (debug)' : ''}`;
 
-        const progress = ProgressDialogComponent.open(this.modalService);
+        this.installing = true;
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const dialog = progress.componentInstance as ProgressDialogComponent;
         const TITLE = 'Installing on the TV';
         try {
@@ -252,6 +269,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                 title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
             });
         } finally {
+            this.installing = false;
             progress.close(true);
         }
     }

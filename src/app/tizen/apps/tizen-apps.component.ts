@@ -259,6 +259,11 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         if (path) await this.installWgtFile(path);
     }
 
+    /** A package dropped on the page; `<app-package-drop>` has already checked it is a WGT / TPK. */
+    onDrop(paths: string[]): void {
+        void this.installWgtFile(paths[0]);
+    }
+
     /** The newest UAT / PREPROD build from Confluence, through the same signed install. */
     async installFromConfluence(): Promise<void> {
         if (!this.serial || this.installing) return;
@@ -273,11 +278,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         // Ensure cert profile is configured
         let certProfile = this.state.getCertProfile();
         if (!certProfile) {
-            const ref = this.modalService.open(TizenWizardComponent, {
-                size: 'lg', centered: true, scrollable: true,
-            });
-            (ref.componentInstance as TizenWizardComponent).startStep = 3;
-            await ref.result.catch(() => {});
+            await this.configureCert();
             certProfile = this.state.getCertProfile();
             if (!certProfile) return; // user skipped
         }
@@ -301,7 +302,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         const icon = await this.environmentIconFor(path);
 
         // One bar, one title: the stages (certificate, connect, sign, send) are not QA's concern.
-        const progress = ProgressDialogComponent.open(this.modalService);
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const dialog = progress.componentInstance as ProgressDialogComponent;
         const TITLE = 'Installing on the TV';
         dialog.update(TITLE, 0);
@@ -385,14 +386,6 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         } finally {
             this.killing = null;
         }
-    }
-
-    canInspect(_app: SdbAppInfo): boolean {
-        return true;
-    }
-
-    isStoreApp(app: SdbAppInfo): boolean {
-        return !this.canInspect(app);
     }
 
     async uninstallApp(app: SdbAppInfo): Promise<void> {

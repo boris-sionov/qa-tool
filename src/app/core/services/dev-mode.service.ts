@@ -24,10 +24,6 @@ export class DevModeService extends BackendClient {
     this.statusCache.set(device.name, result);
     return result;
   }
-
-  async token(device: Device): Promise<string> {
-    return this.invoke('token', {device});
-  }
 }
 
 export interface DevModeStatus {

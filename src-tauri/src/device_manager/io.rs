@@ -53,8 +53,6 @@ pub(crate) async fn write(devices: Vec<Device>, conf_dir: &Path) -> Result<(), E
                 File::create(path.as_path())?
             }
         };
-        log::info!("make the file writable: {:?}", path);
-        file.metadata()?.permissions().set_readonly(false);
         let writer = BufWriter::new(file);
         serde_json::to_writer_pretty(writer, &devices)?;
         return Ok(());

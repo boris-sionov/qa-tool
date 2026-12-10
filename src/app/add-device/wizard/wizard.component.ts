@@ -8,7 +8,7 @@ import {
     TemplateRef,
     ViewChild
 } from '@angular/core';
-import {DeviceConnectionMode} from "./mode-select/mode-select.component";
+import {DeviceConnectionMode} from "./device-connection-mode";
 import {NgbActiveModal, NgbNav} from "@ng-bootstrap/ng-bootstrap";
 import {Subscription} from "rxjs";
 import {Device} from "../../types";
@@ -57,17 +57,6 @@ export class WizardComponent implements OnInit, AfterContentChecked, OnDestroy {
     set footerTemplateAssigned(ref: TemplateRef<any> | null) {
         this.footerTemplate = ref;
         this.changeDetector.detectChanges();
-    }
-
-    finishConnectionModeSelection(): void {
-        switch (this.connectionMode) {
-            case DeviceConnectionMode.DevMode:
-                this.activateId = 'devmode-setup';
-                break;
-            default:
-                this.editDevice();
-                break;
-        }
     }
 
     editDevice(): void {

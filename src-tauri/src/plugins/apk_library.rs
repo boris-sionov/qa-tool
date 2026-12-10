@@ -6,7 +6,7 @@
 use std::time::UNIX_EPOCH;
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_http::reqwest::Url;
 
@@ -375,7 +375,7 @@ fn parse_listing(base: &Url, html: &str) -> Vec<LibraryApk> {
         .collect()
 }
 
-fn percent_decode(text: &str) -> String {
+pub(super) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

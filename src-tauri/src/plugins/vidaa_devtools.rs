@@ -543,13 +543,6 @@ pub async fn vidaa_devtools_targets(state: State<'_, VidaaDevtoolsState>) -> Res
     Ok(list)
 }
 
-#[tauri::command]
-pub async fn vidaa_devtools_stop(state: State<'_, VidaaDevtoolsState>) -> Result<(), Error> {
-    state.proxies.lock().await.clear();
-    state.targets.lock().unwrap().clear();
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

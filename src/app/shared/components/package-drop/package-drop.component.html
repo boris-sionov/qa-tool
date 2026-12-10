@@ -1,0 +1,13 @@
+@if (verdict) {
+  <div class="drop-overlay" [class.bad]="!verdict.ok">
+    <div class="drop-card">
+      <i class="bi" [class.bi-box-arrow-in-down]="verdict.ok" [class.bi-slash-circle]="!verdict.ok"></i>
+      @if (verdict.ok) {
+        <h3>Drop to install{{ deviceName ? ' on ' + deviceName : '' }}</h3>
+      } @else {
+        <h3>Can't install this file</h3>
+        <p>{{ verdict.reason }}</p>
+      }
+    </div>
+  </div>
+}

@@ -45,9 +45,7 @@ impl Proc {
 
     pub fn write(&self, data: Vec<u8>) -> Result<(), Error> {
         if let Some(sender) = self.sender.lock().unwrap().as_ref() {
-            if let Ok(_) = sender.send(data) {
-                return Ok(());
-            }
+            let _ = sender.send(data);
             return Ok(());
         }
         Err(Error::Disconnected)

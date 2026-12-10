@@ -55,9 +55,6 @@ export function studioInstallDir(os: string): string {
     return studioDir(os === 'windows' || os === 'linux' ? os : 'macos');
 }
 
-/** Where Samsung explains the Tizen SDK licence that the one-click install accepts for the user. */
-export const TIZEN_LICENCE_LINK: FixLink = LINKS.tvSdk;
-
 export function osLabel(os: string, arch: string): string {
     switch (os) {
         case 'macos':

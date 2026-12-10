@@ -29,17 +29,20 @@ export const PHONE_APPS: PhoneApp[] = [
     {pattern: 'com.MizrahiTefahot.nh', name: 'Mizrahi Tefahot — Account', icon: 'bi-bank'},
 ];
 
+function appFor(id: string): PhoneApp | undefined {
+    return PHONE_APPS.find(a => a.pattern.endsWith('*') ? id.startsWith(a.pattern.slice(0, -1)) : id === a.pattern);
+}
+
 /** The display name for an installed package: the app's name, plus the environment suffix. */
 export function phoneAppName(id: string): string {
-    const app = PHONE_APPS.find(a => a.pattern.endsWith('*') ? id.startsWith(a.pattern.slice(0, -1)) : id === a.pattern);
+    const app = appFor(id);
     if (!app) return id;
     const suffix = app.pattern.endsWith('*') ? id.slice(app.pattern.length - 1).replace(/^\./, '') : '';
     return suffix ? `${app.name} ${suffix.toUpperCase()}` : app.name;
 }
 
 export function phoneAppIcon(id: string): string {
-    return PHONE_APPS.find(a => a.pattern.endsWith('*') ? id.startsWith(a.pattern.slice(0, -1)) : id === a.pattern)?.icon
-        ?? 'bi-app';
+    return appFor(id)?.icon ?? 'bi-app';
 }
 
 /** Phone-only ADB calls; uninstall, force-stop and install are shared with Android TV (`AdbService`). */

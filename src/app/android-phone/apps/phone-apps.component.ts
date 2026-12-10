@@ -10,6 +10,7 @@ import {MessageDialogComponent} from '../../shared/components/message-dialog/mes
 import {ProgressDialogComponent} from '../../shared/components/progress-dialog/progress-dialog.component';
 import {extractMessage} from '../../core/utils/error.utils';
 import {InstallSource} from '../../shared/components/install-menu/install-menu.component';
+import {CollectLogsComponent} from '../../shared/components/collect-logs/collect-logs.component';
 
 /** pm's answers when an APK cannot replace the installed app without an uninstall first. */
 const REPLACE_REFUSED = /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/;
@@ -45,7 +46,6 @@ export class PhoneAppsComponent implements OnInit, OnDestroy {
     search = '';
     error?: Error;
     readonly icon = phoneAppIcon;
-    readonly name = phoneName;
     private sub?: Subscription;
 
     constructor(
@@ -108,6 +108,31 @@ export class PhoneAppsComponent implements OnInit, OnDestroy {
         }
     }
 
+    /** The whole-phone log collector (the one Android TV has): clears the log, streams it live, saves it when QA is done. */
+    collectLogs(): void {
+        if (!this.serial) return;
+        const ref = this.modalService.open(CollectLogsComponent, {size: 'xl', centered: true, backdrop: 'static', keyboard: false});
+        ref.componentInstance.serial = this.serial;
+        ref.componentInstance.deviceName = this.phoneName;
+        ref.componentInstance.kind = 'phone';
+        ref.result.catch(() => {});
+    }
+
+    /** Saves a PNG of the phone's screen to Downloads. Protected screens (banking apps, DRM video) come out black. */
+    async screenshot(): Promise<void> {
+        if (!this.serial) return;
+        const progress = ProgressDialogComponent.open(this.modalService);
+        (progress.componentInstance as ProgressDialogComponent).update('Taking a screenshot');
+        try {
+            const path = await this.adb.screenshot(this.serial, this.phoneName);
+            progress.close(true);
+            MessageDialogComponent.open(this.modalService, {title: 'Screenshot saved', message: path, positive: 'Close'});
+        } catch (e) {
+            progress.close(true);
+            this.fail('Failed to take a screenshot', e);
+        }
+    }
+
     launch(pkg: AdbPackageInfo): void {
         this.phones.launch(this.serial, pkg.id).catch(e => this.fail('Failed to launch', e));
     }
@@ -143,11 +168,31 @@ export class PhoneAppsComponent implements OnInit, OnDestroy {
      * asked per app. One app failing does not stop the rest; the summary lists each.
      */
     async installApk(): Promise<void> {
-        const files = await this.phones.chooseInstallFiles();
-        if (!files.length) return;
+        await this.installFiles(await this.phones.chooseInstallFiles());
+    }
+
+    /** APKs / XAPKs dropped on the page; `<app-package-drop>` has already checked them. */
+    onDrop(files: string[]): void {
+        void this.installFiles(files);
+    }
+
+    /** An install is running — its dialog may have been closed with the X, so a second must not start. */
+    private installing = false;
+
+    private async installFiles(files: string[]): Promise<void> {
+        if (!files.length || !this.serial || this.installing) return;
+        this.installing = true;
+        try {
+            await this.runInstall(files);
+        } finally {
+            this.installing = false;
+        }
+    }
+
+    private async runInstall(files: string[]): Promise<void> {
         const jobs = await this.installJobs(files);
 
-        const progress = ProgressDialogComponent.open(this.modalService);
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const dialog = progress.componentInstance as ProgressDialogComponent;
         const results: string[] = [];
         for (const [i, job] of jobs.entries()) {

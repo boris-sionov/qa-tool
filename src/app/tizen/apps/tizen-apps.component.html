@@ -69,17 +69,15 @@
                 </div>
               </div>
               <div class="app-actions">
-                @if (canInspect(app)) {
-                  <button class="app-action secondary" type="button" aria-label="Inspect"
-                          (click)="inspectApp(app)" [disabled]="!!inspecting">
-                    @if (inspecting === app.id) {
-                      <app-spinner size="sm" tone="inherit"></app-spinner>
-                    } @else {
-                      <i class="bi bi-search"></i>
-                    }
-                    <span>Inspect</span>
-                  </button>
-                }
+                <button class="app-action secondary" type="button" aria-label="Inspect"
+                        (click)="inspectApp(app)" [disabled]="!!inspecting">
+                  @if (inspecting === app.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                  } @else {
+                    <i class="bi bi-search"></i>
+                  }
+                  <span>Inspect</span>
+                </button>
                 <button class="app-action primary" type="button" aria-label="Launch"
                         [disabled]="launching === app.id" (click)="launchApp(app)">
                   @if (launching === app.id) {
@@ -111,4 +109,5 @@
     }
   </div>
 
+  <app-package-drop platform="tizen" [enabled]="!!selected && !!serial && !installing" [deviceName]="selected?.name ?? ''" (files)="onDrop($event)"></app-package-drop>
 </div>
