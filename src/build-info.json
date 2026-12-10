@@ -1,8 +1,8 @@
 {
-  "version": "1.58.0",
-  "build": 58,
-  "commit": "68cca90",
-  "branch": "feat/download-page",
-  "dirty": true,
-  "builtAt": "2026-12-10T09:42:45Z"
+  "version": "1.59.0",
+  "build": 59,
+  "commit": "2243c79",
+  "branch": "main",
+  "dirty": false,
+  "builtAt": "2026-12-06T10:16:28Z"
 }
