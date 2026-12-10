@@ -267,8 +267,35 @@ pub(crate) async fn adb_launch<R: Runtime>(app: AppHandle<R>, serial: String, pa
     if matches!(&out, Ok(o) if o.contains("Events injected: 1")) {
         return Ok(());
     }
-    run_adb(&app, &["-s", &serial, "shell", "am", "start", "-a", "android.intent.action.MAIN", "-p", &package_id]).await?;
-    Ok(())
+    // `monkey` only looks for a LAUNCHER activity. A TV-only app such as Yes+ declares just
+    // LEANBACK_LAUNCHER, so monkey aborts ("No activities found to run"), and `am start -a MAIN -p`
+    // cannot resolve it either — yet it prints the error and exits 0, so the click looked like
+    // success while nothing opened. Resolve the activity the launcher shows and start it by name.
+    for category in ["android.intent.category.LEANBACK_LAUNCHER", "android.intent.category.LAUNCHER"] {
+        let Ok(resolved) = run_adb(
+            &app,
+            &["-s", &serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+              "-a", "android.intent.action.MAIN", "-c", category, &package_id],
+        )
+        .await
+        else {
+            continue;
+        };
+        let Some(component) = parse_resolved_component(&resolved, &package_id) else { continue };
+        let started = run_adb(&app, &["-s", &serial, "shell", "am", "start", "-n", &component]).await?;
+        if started.contains("Error:") {
+            return Err(Error::new(format!("Could not start {component}: {}", started.trim())));
+        }
+        return Ok(());
+    }
+    Err(Error::new(format!("{package_id} has no launchable activity")))
+}
+
+/// The `<package>/<activity>` line of `cmd package resolve-activity --brief`, which also prints a
+/// `priority=…` header line. `None` when nothing resolved (the command then prints no component).
+fn parse_resolved_component(out: &str, package_id: &str) -> Option<String> {
+    let prefix = format!("{package_id}/");
+    out.lines().map(str::trim).find(|l| l.starts_with(&prefix)).map(str::to_owned)
 }
 
 /// Whether `package_id` is the app on screen now. `adb_launch` returns once the TV has accepted
@@ -326,7 +353,18 @@ pub(crate) async fn adb_install<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::derived_name;
+    use super::{derived_name, parse_resolved_component};
+
+    #[test]
+    fn resolved_component_skips_the_priority_header() {
+        let out = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n\
+                   il.co.yes.yesplus/com.onoapps.yestv.ui.activities.splash.SplashActivity\n";
+        assert_eq!(
+            parse_resolved_component(out, "il.co.yes.yesplus").as_deref(),
+            Some("il.co.yes.yesplus/com.onoapps.yestv.ui.activities.splash.SplashActivity")
+        );
+        assert_eq!(parse_resolved_component("No activity found\n", "il.co.yes.yesplus"), None);
+    }
 
     #[test]
     fn derived_name_picks_the_brand() {
