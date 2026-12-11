@@ -67,6 +67,6 @@ rect { fill: none; stroke: var(--spin); stroke-linecap: round; }
 
 @keyframes run { to { stroke-dashoffset: -275.4; } }
 
-@media (prefers-reduced-motion: reduce) {
-  .chase { animation-duration: 6s; }
-}
+// No `prefers-reduced-motion` slowdown: this is the only sign that something is loading, and at 6 s a
+// lap (4x slower) it read as stuck. Windows reports "reduce" whenever animation effects are off —
+// remote desktops, power saver, some VMs — so it hit far more PCs than the people who asked for it.
