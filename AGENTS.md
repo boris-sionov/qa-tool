@@ -36,6 +36,13 @@ Karma does not use Chrome — `scripts/karma-tauri-launcher.js` registers `Tauri
 `--browsers=Tauri` is not a launcher name and fails with "it is not registered". `autoWatch` is on and
 `singleRun` is false by default; add `--watch=false` for one-shot runs.
 
+**macOS `.dmg` locally: use `npm run build:dmg`**, not `npm run build`. The bundler's `bundle_dmg.sh`
+drives Finder with AppleScript to lay out the window; that step is flaky when the build is not run
+from a foreground GUI session (it died on 2026-12-11 with Tauri hiding the script's error, and left
+its `/Volumes/dmg.*` image mounted — `hdiutil detach` it before retrying). With `CI` set the bundler
+passes `--skip-jenkins`, which skips that step (the same as CI's builds); the `.dmg` is then the
+same minus the icon layout. The `.app` is built before the dmg step either way.
+
 **Build outputs** land in the *workspace* target dir at the repo root (`Cargo.toml` declares a
 workspace whose only member is `src-tauri`), **not** `src-tauri/target/`:
 - macOS: `target/release/bundle/dmg/QA Tool_<version>_aarch64.dmg`
