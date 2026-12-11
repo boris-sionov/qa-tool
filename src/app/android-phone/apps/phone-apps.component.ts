@@ -99,15 +99,6 @@ export class PhoneAppsComponent implements OnInit, OnDestroy {
         }
     }
 
-    async pullLogs(): Promise<void> {
-        try {
-            const path = await this.phones.saveLogs(this.serial, this.phoneName);
-            if (path) MessageDialogComponent.open(this.modalService, {title: 'Logs saved', message: path, positive: 'Close'});
-        } catch (e) {
-            this.fail('Failed to pull logs', e);
-        }
-    }
-
     /** The whole-phone log collector (the one Android TV has): clears the log, streams it live, saves it when QA is done. */
     collectLogs(): void {
         if (!this.serial) return;

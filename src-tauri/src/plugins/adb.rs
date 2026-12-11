@@ -314,6 +314,31 @@ pub(crate) async fn adb_screenshot<R: Runtime>(app: AppHandle<R>, serial: String
     pulled.map(|_| ())
 }
 
+/// Opens, on the TV itself, the screen that searches for a new remote or Bluetooth accessory
+/// (Settings → Remotes & Accessories → Add accessory), so QA need not reach it with the old remote.
+/// Tries the Android TV Settings activity first, then its action, then the generic Bluetooth
+/// settings. `am start` prints `Error…` or `unable to resolve Intent` and still exits 0 when the
+/// target is missing, so the output is what says whether one opened.
+#[tauri::command]
+pub(crate) async fn adb_open_remote_pairing<R: Runtime>(app: AppHandle<R>, serial: String) -> Result<(), Error> {
+    const ATTEMPTS: [[&str; 2]; 3] = [
+        ["-n", "com.android.tv.settings/.accessories.AddAccessoryActivity"],
+        ["-a", "com.android.tv.settings.accessories.ADD_ACCESSORY_SETTINGS"],
+        ["-a", "android.settings.BLUETOOTH_SETTINGS"],
+    ];
+    let mut last = String::new();
+    for target in ATTEMPTS {
+        let mut args = vec!["-s", serial.as_str(), "shell", "am", "start"];
+        args.extend(target);
+        let out = run_adb(&app, &args).await?;
+        if !out.contains("Error") && !out.contains("unable to resolve") {
+            return Ok(());
+        }
+        last = out;
+    }
+    Err(Error::new(format!("This TV has no screen for adding a remote: {}", last.trim())))
+}
+
 #[tauri::command]
 pub(crate) async fn adb_uninstall<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<(), Error> {
     run_adb(&app, &["-s", &serial, "uninstall", &package_id]).await?;

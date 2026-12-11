@@ -11,6 +11,10 @@
       <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="screenshot()">
         <i class="bi bi-camera"></i> Screenshot
       </button>
+      <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="pairRemote()"
+              title="Opens the TV's own 'add a remote' screen, so a new remote can be paired">
+        <i class="bi bi-broadcast"></i> Pair remote
+      </button>
       <app-install-menu [sources]="installSources" [disabled]="!serial" (choose)="install($event)"></app-install-menu>
     </div>
   </div>
@@ -29,7 +33,7 @@
     } @else if (!serial) {
       <app-device-picker kicker="Android TV" [devices]="pickerDevices" [statuses]="(state.statuses$ | async) ?? {}"
                          [loading]="(state.scanning$ | async) ?? false"
-                         (pick)="pick($event)" (refresh)="reset()"></app-device-picker>
+                         (pick)="pick($event)" (refresh)="reset()" (scan)="scanForTv()"></app-device-picker>
     } @else if (loading || packages === null) {
       <app-loading-card></app-loading-card>
     } @else if (packages.length === 0) {

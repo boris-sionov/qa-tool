@@ -8,9 +8,9 @@ import {AsyncPipe} from "@angular/common";
 import {NgbModal, NgbTooltipModule} from "@ng-bootstrap/ng-bootstrap";
 import {AddDeviceModule} from "../add-device/add-device.module";
 import {LgComponent} from "../lg/lg.component";
+import {scanAndAddLg} from "../lg/scan-add";
 import {RemoveConfirmation, RemoveDeviceComponent} from "../remove-device/remove-device.component";
 import {SharedModule} from "../shared/shared.module";
-import {ScanDevicesComponent} from "../shared/components/scan-devices/scan-devices.component";
 import {MessageDialogComponent} from "../shared/components/message-dialog/message-dialog.component";
 import {EditDeviceComponent} from "../shared/components/edit-device/edit-device.component";
 import {atLeast} from "../shared/at-least";
@@ -153,8 +153,6 @@ export class DevicesComponent {
 
     /** Scan the network; a picked TV opens the add wizard with its address filled in. */
     async scanDevices(saved: Device[] | null) {
-        const scanned = await ScanDevicesComponent.open(this.modals, 'webos', (saved ?? []).map(d => d.host))
-            .catch(noop);
-        if (scanned) this.lg?.openSetupDevice(true, scanned);
+        await scanAndAddLg(this.modals, this.lg, (saved ?? []).map(d => d.host));
     }
 }

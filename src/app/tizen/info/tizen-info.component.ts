@@ -1,8 +1,10 @@
 import {Component, OnDestroy, OnInit} from '@angular/core';
+import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {Subscription} from 'rxjs';
 import {SdbService} from '../../core/services/sdb.service';
 import {tizenSerial, TizenDevice, TizenStateService} from '../tizen-state.service';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
+import {scanAndAddTizen} from '../wizard/scan-add';
 
 interface InfoRow {
     label: string;
@@ -27,17 +29,26 @@ export class TizenInfoComponent implements OnInit, OnDestroy {
     copySuccess = false;
     private sub?: Subscription;
 
-    constructor(private sdb: SdbService, public state: TizenStateService) {}
+    constructor(private sdb: SdbService, public state: TizenStateService, private modalService: NgbModal) {}
 
     ngOnInit(): void {
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: tizenSerial(d), name: d.name, address: d.ip, port: d.port}));
+        this.loadDevices();
         this.sub = this.state.selected$.subscribe(dev => {
             this.device = dev;
             this.info = [];
             this.error = undefined;
             if (dev) this.loadInfo(dev);
         });
+    }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: tizenSerial(d), name: d.name, address: d.ip, port: d.port}));
+    }
+
+    /** The picker's Scan devices: find a TV on the network, add it, redraw the list. */
+    async scanForTv(): Promise<void> {
+        if (await scanAndAddTizen(this.modalService, this.devices.map(d => d.ip))) this.loadDevices();
     }
 
     ngOnDestroy(): void {

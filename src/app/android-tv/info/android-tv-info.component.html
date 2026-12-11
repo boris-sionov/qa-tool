@@ -5,7 +5,7 @@
   @if (!device) {
     <app-device-picker kicker="Android TV" [devices]="pickerDevices" [statuses]="(state.statuses$ | async) ?? {}"
                        [loading]="(state.scanning$ | async) ?? false"
-                       (pick)="pick($event)" (refresh)="reset()"></app-device-picker>
+                       (pick)="pick($event)" (refresh)="reset()" (scan)="scanForTv()"></app-device-picker>
   } @else if (unauthorized) {
     <app-adb-approval [serial]="device.ip + ':' + device.port" [deviceName]="device.name"
                       (approved)="state.checkConnection()"></app-adb-approval>

@@ -8,7 +8,7 @@ import {AdbService} from '../../core/services/adb.service';
 import {AdbStateService, deviceSerial, SavedDevice} from '../adb-state.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {AndroidTvWizardComponent} from '../wizard/android-tv-wizard.component';
-import {ScanDevicesComponent} from '../../shared/components/scan-devices/scan-devices.component';
+import {scanAndAddAndroidTv} from '../wizard/scan-add';
 import {atLeast} from '../../shared/at-least';
 import {EditDeviceComponent} from '../../shared/components/edit-device/edit-device.component';
 
@@ -82,19 +82,8 @@ export class AndroidTvDevicesComponent implements OnInit {
 
     /** Scan the network; a picked TV opens the add wizard on its form step with the IP filled in. */
     openScan(): void {
-        ScanDevicesComponent.open(this.modalService, 'android-tv', this.devices.map(d => d.ip))
-            .then(({ip, name}) => {
-                const ref = this.modalService.open(AndroidTvWizardComponent, {
-                    size: 'lg', centered: true, scrollable: true,
-                });
-                const instance = ref.componentInstance as AndroidTvWizardComponent;
-                instance.ip = ip;
-                instance.name = name ?? '';
-                instance.currentStep = 2; // ADB already answers, so the enable-ADB guide is moot
-                return ref.result;
-            })
-            .then(() => this.devices = this.state.getSavedDevices())
-            .catch(noop);
+        void scanAndAddAndroidTv(this.modalService, this.devices.map(d => d.ip))
+            .then(() => this.devices = this.state.getSavedDevices());
     }
 
     /** Saves the new name / address in place. A new address drops adb's hold on the old one and re-checks the TVs. */

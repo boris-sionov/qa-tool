@@ -11,6 +11,9 @@
       </div>
       <div class="head-tools">
         <app-list-filter placeholder="Search name or IP" [(value)]="search"></app-list-filter>
+        @if (scan.observed) {
+          <button type="button" class="reset-btn" (click)="scan.emit()"><i class="bi bi-wifi"></i>Scan devices</button>
+        }
         @if (refresh.observed) {
           <button type="button" class="reset-btn" (click)="refresh.emit()"><i class="bi bi-arrow-repeat"></i>Reset</button>
         }
