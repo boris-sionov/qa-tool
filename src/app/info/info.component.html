@@ -8,7 +8,7 @@
   <div class="info-content">
     @if (!device) {
       <app-device-picker kicker="LG" [devices]="(deviceManager.pickerDevices$ | async) ?? []"
-                         (pick)="deviceManager.select($event)"></app-device-picker>
+                         (pick)="deviceManager.select($event)" (scan)="scanForTv()"></app-device-picker>
     } @else if (loading) {
       <app-loading-card></app-loading-card>
     } @else if (infoError) {

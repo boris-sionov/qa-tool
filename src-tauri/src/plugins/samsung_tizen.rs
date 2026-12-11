@@ -2157,6 +2157,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb::adb_is_foreground,
             super::adb::adb_uninstall,
             super::adb::adb_screenshot,
+            super::adb::adb_open_remote_pairing,
             super::adb::adb_install,
             super::adb_phone::adb_list_usb_devices,
             super::adb_phone::adb_list_packages_matching,

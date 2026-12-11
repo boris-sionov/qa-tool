@@ -12,7 +12,7 @@
   <div class="p-4 flex-fill overflow-auto apps-scroll">
     @if (!device) {
       <app-device-picker kicker="LG" [devices]="(deviceManager.pickerDevices$ | async) ?? []"
-                         (pick)="deviceManager.select($event)"></app-device-picker>
+                         (pick)="deviceManager.select($event)" (scan)="scanForTv()"></app-device-picker>
     } @else {
       <app-installed [device]="device" [installed$]="packages$"></app-installed>
     }

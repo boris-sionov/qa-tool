@@ -1,3 +1,4 @@
+import {scanAndAddAndroidTv} from '../wizard/scan-add';
 import {matches} from '../../shared/components/list-filter/list-filter.component';
 import {AppConfig} from '../../../environments/environment';
 import {Component, OnDestroy, OnInit} from '@angular/core';
@@ -73,6 +74,23 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         }
     }
 
+    /** Opens the "add a remote" screen on the TV, which starts searching for a new remote to pair. */
+    async pairRemote(): Promise<void> {
+        if (!this.serial) return;
+        try {
+            await this.adb.openRemotePairing(this.serial);
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Pair a remote',
+                message: 'The TV is now searching for a remote. Put the new remote in pairing mode and pick it on the TV screen.',
+                positive: 'Close',
+            });
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Could not open remote pairing', message: extractMessage(e, 'Could not open remote pairing'), positive: 'Close',
+            });
+        }
+    }
+
     /** The icon to draw for an app, or `null` for the ATV placeholder. */
     iconPath(packageId: string): string | null {
         return this.iconPaths.get(packageId) ?? null;
@@ -129,6 +147,13 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     private loadDevices(): void {
         this.devices = this.state.getSavedDevices();
         this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+    }
+
+    /** The picker's Scan devices: find a TV on the network, add it, redraw the list and check its dot. */
+    async scanForTv(): Promise<void> {
+        if (!await scanAndAddAndroidTv(this.modalService, this.devices.map(d => d.ip))) return;
+        this.loadDevices();
+        void this.state.scan();
     }
 
     /** The picker's Reset: find the TVs adb holds, then redraw the list with what was saved. */

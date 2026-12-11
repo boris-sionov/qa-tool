@@ -62,6 +62,7 @@ fn main() {
                     "adb_is_foreground",
                     "adb_uninstall",
                     "adb_screenshot",
+                    "adb_open_remote_pairing",
                     "adb_install",
                     "adb_list_usb_devices",
                     "adb_list_packages_matching",

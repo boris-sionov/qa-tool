@@ -392,7 +392,7 @@ Android TV, LG, Samsung, VIDAA and Android Phone share one shape:
 - header: `<app-list-header>` (`shared/components/app-list-header/`) — kicker, *Installed Apps*, the
   filter box (`<app-list-filter>` + `matches()`), the app count (`shown/total` while filtering) and
   Reload;
-- toolbar: one **Install** button (platform extras such as Mirror / Pull logs / Disconnect sit beside it);
+- toolbar: one **Install** button (platform extras such as Mirror / Collect logs / Disconnect sit beside it);
 - row: **Inspect** (not Android) · **Launch** · **Logs** (Android TV and Android Phone) · **Kill** ·
   **Remove**. VIDAA's Kill is its self-closing page, as before. There is no stress test anywhere any
   more.
@@ -518,6 +518,12 @@ selected or connected before QA clicks a row:
   same way. **Loading:** the picker shows a spinner instead of the list while the page is still finding
   out who is connected — `[loading]` (Android TV passes `state.scanning$`) or, without `statuses`, its
   own port probe — so rows never reorder under the cursor.
+  **Scan devices:** a page that listens to `(scan)` gets a button beside the search box that searches
+  the network for a new TV (the same `ScanDevicesComponent` as the Manage pages) and opens that
+  platform's add wizard with the address filled in; the page then redraws its list. Android TV, Samsung
+  and LG Apps and Info pages use it; phones and VIDAA do not. The scan-then-wizard step is one helper
+  per platform (`scanAndAddTizen`, `scanAndAddAndroidTv`, `scanAndAddLg`), shared with the Manage pages.
+  The empty state has no scan button (it is fixed to **Add new device**; Scan is one click further, on Manage).
   Android TV stamps `lastConnected` (in the saved device, `localStorage`) when adb holds a TV at scan
   time or a TV QA picked connects; `saveDevice` keeps it across an edit.
 - `<app-device-chip>` — starts the toolbar once a device is open: a **Devices** button (back to the
@@ -826,6 +832,16 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   `brand-icons/` and a pattern to `app-brand-icons.ts`. Nothing is written to the device — an installed APK's launcher banner is baked into
   the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
 
+#### Pair Remote
+
+**Pair remote** (Apps toolbar, beside Screenshot) opens the TV's own "add a remote / accessory" screen,
+which starts the TV searching for a new Bluetooth remote — QA need not reach Settings with the old one.
+`adb_open_remote_pairing` tries `am start` on `com.android.tv.settings/.accessories.AddAccessoryActivity`,
+then the `ADD_ACCESSORY_SETTINGS` action, then `android.settings.BLUETOOTH_SETTINGS`; `am start` prints
+`Error…` / `unable to resolve Intent` and still exits 0 when a target is missing, so the output decides.
+**Not yet tried on a real TV** (the Mi Stick is the one to test on); the activity name is Android TV Settings'.
+It is not the device-picker's *Scan devices*, which searches the network for a TV to add.
+
 #### Screenshot, Delete All, Reset
 
 - **Screenshot** (Apps toolbar, beside Collect logs): `adb_screenshot` runs `screencap -p` into
@@ -1067,8 +1083,9 @@ build does not. Checked on 2026-12-10 on a Samsung SM_S928B with `tv.freetv.mobi
 release React Native build): 0 such lines, even while an episode started playing; it logs the player
 config and tracking instead. **The UAT build (`.uat`) was not tested.** If a phone build ever prints
 the curl lines, drop `logsOnly` from the route. `maskLine` also hides session ids
-(`/sessions/<uuid>`, `sessionId=<uuid>`), which that player log carries. **Pull logs** (save to a
-file) stays. **Collect logs** (Apps toolbar, beside Pull logs) is Android TV's `CollectLogsComponent`
+(`/sessions/<uuid>`, `sessionId=<uuid>`), which that player log carries. The Apps toolbar matches
+Android TV's (Mirror screen, **Collect logs**, Screenshot, Install; the old **Pull logs** button was
+removed there on 2026-12-10, the Manage page's per-phone Logs save button stays). **Collect logs** is Android TV's `CollectLogsComponent`
 (`shared/components/collect-logs/`, `kind = 'phone'` for the wording): it clears the phone's log,
 streams the whole device live (every app and the system, all lines kept in memory) and saves it to a
 file when QA clicks *I finished testing*.

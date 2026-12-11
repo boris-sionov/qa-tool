@@ -147,6 +147,11 @@ export class AdbService implements DeviceProvider {
         return path;
     }
 
+    /** Opens the TV's own "add a remote / accessory" screen, which starts searching for one to pair. */
+    async openRemotePairing(serial: string): Promise<void> {
+        await invoke<void>('plugin:adb-manager|adb_open_remote_pairing', {serial});
+    }
+
     async uninstall(serial: string, packageId: string): Promise<void> {
         return invoke<void>('plugin:adb-manager|adb_uninstall', {serial, packageId});
     }

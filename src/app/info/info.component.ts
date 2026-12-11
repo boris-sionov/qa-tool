@@ -1,6 +1,6 @@
-import {Component, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, OnDestroy, OnInit, Optional} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
-import {noop, Subscription} from 'rxjs';
+import {firstValueFrom, noop, Subscription} from 'rxjs';
 import {Device} from '../types';
 import {
     DeviceInfo,
@@ -14,6 +14,8 @@ import {MessageDialogComponent} from "../shared/components/message-dialog/messag
 import {RemoteFileService} from "../core/services/remote-file.service";
 import {open as openPath} from "@tauri-apps/plugin-shell";
 import {fromPromise} from "rxjs/internal/observable/innerFrom";
+import {LgComponent} from "../lg/lg.component";
+import {scanAndAddLg} from "../lg/scan-add";
 
 @Component({
     selector: 'app-info',
@@ -48,8 +50,15 @@ export class InfoComponent implements OnInit, OnDestroy {
         private modalService: NgbModal,
         public deviceManager: DeviceManagerService,
         private files: RemoteFileService,
-        private devMode: DevModeService
+        private devMode: DevModeService,
+        @Optional() @Inject(LgComponent) private lg: LgComponent | null,
     ) {
+    }
+
+    /** The picker's Scan devices: find an LG on the network and open the add wizard for it. */
+    async scanForTv(): Promise<void> {
+        const saved = (await firstValueFrom(this.deviceManager.devices$)) ?? [];
+        await scanAndAddLg(this.modalService, this.lg, saved.map(d => d.host));
     }
 
     ngOnInit(): void {

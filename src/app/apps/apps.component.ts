@@ -1,7 +1,7 @@
 import {AppConfig} from '../../environments/environment';
-import {Component, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, OnDestroy, OnInit, Optional} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
-import {noop, Observable, Subscription} from 'rxjs';
+import {firstValueFrom, noop, Observable, Subscription} from 'rxjs';
 import {Device, PackageInfo, RawPackageInfo} from '../types';
 import {AppManagerService, DeviceManagerService} from '../core/services';
 import {IconStampResult} from '../core/services/app-manager.service';
@@ -21,6 +21,8 @@ const LG_TABS: BuildTab[] = [
 ];
 import {HbchannelRemoveComponent} from "./hbchannel-remove/hbchannel-remove.component";
 import {InstallSource} from '../shared/components/install-menu/install-menu.component';
+import {LgComponent} from '../lg/lg.component';
+import {scanAndAddLg} from '../lg/scan-add';
 
 @Component({
     selector: 'app-apps',
@@ -42,7 +44,14 @@ export class AppsComponent implements OnInit, OnDestroy {
         public deviceManager: DeviceManagerService,
         private modalService: NgbModal,
         private appManager: AppManagerService,
+        @Optional() @Inject(LgComponent) private lg: LgComponent | null,
     ) {
+    }
+
+    /** The picker's Scan devices: find an LG on the network and open the add wizard for it. */
+    async scanForTv(): Promise<void> {
+        const saved = (await firstValueFrom(this.deviceManager.devices$)) ?? [];
+        await scanAndAddLg(this.modalService, this.lg, saved.map(d => d.host));
     }
 
     ngOnInit(): void {
