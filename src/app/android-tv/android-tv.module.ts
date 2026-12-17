@@ -17,6 +17,7 @@ import {LogViewerComponent} from '../shared/components/log-viewer/log-viewer.com
 import {DeviceListComponent} from '../shared/components/device-list/device-list.component';
 import {ManageHeaderComponent} from '../shared/components/manage-header/manage-header.component';
 import {AdbApprovalComponent} from './approval/adb-approval.component';
+import {AndroidTvRemoteComponent} from './remote/android-tv-remote.component';
 
 const routes: Routes = [
     {
@@ -42,6 +43,7 @@ const routes: Routes = [
         ApkLibraryComponent,
         FirebaseBuildsComponent,
         AdbApprovalComponent,
+        AndroidTvRemoteComponent,
     ],
     imports: [
         PlatformRailComponent,

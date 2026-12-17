@@ -88,6 +88,15 @@
                     <span>Launch</span>
                   }
                 </button>
+                <button class="app-action secondary" type="button" aria-label="Logs"
+                        (click)="openLogs(app)" [disabled]="!!openingLogs">
+                  @if (openingLogs === app.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                  } @else {
+                    <i class="bi bi-terminal"></i>
+                  }
+                  <span>Logs</span>
+                </button>
                 <button class="app-action warning" type="button" aria-label="Kill" (click)="killApp(app)"
                         [disabled]="killing === app.id">
                   @if (killing === app.id) {

@@ -1,11 +1,18 @@
 import {ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild} from '@angular/core';
 import {ActivatedRoute} from '@angular/router';
+import {save as showSaveDialog} from '@tauri-apps/plugin-dialog';
+import {writeTextFile} from '@tauri-apps/plugin-fs';
+import {open as openUrl} from '@tauri-apps/plugin-shell';
 import {AdbService} from '../../../core/services/adb.service';
 import {extractMessage} from '../../../core/utils/error.utils';
-import {readLogTarget} from './log-target';
+import {readCdpTarget, readLogTarget} from './log-target';
+import {CdpEvent} from './cdp';
+import {collapseRepeats, matchesQuery, parseQuery, ShownLine} from './console-filter';
+import {CdpSession, discoverTarget} from './cdp-session';
 import {CURL_TAG, isSecretHeader, LogLine, maskLine, NetworkCall, NetworkTracker, parseLine} from './logcat';
 import {
-    contentType, defaultView, hexDump, highlightJson, JsonNode, parseJson, queryParams, rawText, Side, Token, toCurl, View, VIEW_LABEL, viewsFor,
+    callsToText, contentType, defaultView, hexDump, highlightJson, JsonNode, manifestUrl, nextRow, parseJson, queryParams, rawText, Side, Token, toCurl, View,
+    VIEW_LABEL, viewsFor,
 } from './viewers';
 
 const KEEP = 20000;
@@ -17,9 +24,11 @@ const LEVELS = 'VDIWEF';
 interface Parsed { len: number; root: JsonNode | null; text: string; tokens?: Token[] }
 
 /**
- * Live log of one app on one Android device (a TV or a phone): the requests its debug build makes,
- * and the raw log behind them. The device and app come from the route's query params (`serial`,
- * `pkg`, `name`); route data `logsOnly` hides the Network tab for builds that write no request lines.
+ * Live log of one app on one device: the requests it makes, and the console or logcat behind them.
+ * Android (a TV or a phone) reads logcat; the device and app come from the route's query params
+ * (`serial`, `pkg`, `name`), and route data `logsOnly` hides the Network tab for builds that write no
+ * request lines. A web TV (Samsung, LG) has route data `feed: 'cdp'` and attaches to the page over the
+ * DevTools protocol (`host`, `port`, `name`, `match`), which reports the requests itself.
  */
 @Component({
     selector: 'app-log-viewer',
@@ -29,11 +38,13 @@ interface Parsed { len: number; root: JsonNode | null; text: string; tokens?: To
 export class LogViewerComponent implements OnInit, OnDestroy {
     @ViewChild('scroller') scroller?: ElementRef<HTMLElement>;
 
-    readonly levels = ['V', 'D', 'I', 'W', 'E'];
+    /** A web TV's console has no Verbose, so its list starts at D. */
+    get levels(): string[] { return this.feed === 'cdp' ? ['D', 'I', 'W', 'E'] : ['V', 'D', 'I', 'W', 'E']; }
     serial = '';
     pkg = '';
     name = '';
     logsOnly = false;
+    feed: 'adb' | 'cdp' = 'adb';
     tab: 'network' | 'log' = 'network';
     level = 'V';
     search = '';
@@ -49,22 +60,32 @@ export class LogViewerComponent implements OnInit, OnDestroy {
     detail: 'overview' | 'contents' = 'contents';
     chosen: Record<Side, View | null> = {req: null, res: null};
     copied = '';
+    /** What the Save button last did: where the file went, or why it did not. */
+    saved = '';
     /** Height of the request list, and of the request pane inside the details, in percent. */
     listPct = 32;
     reqPct = 35;
     readonly label = VIEW_LABEL;
     private trees = new Map<string, Parsed>();
-    visibleLines: LogLine[] = [];
+    visibleLines: ShownLine[] = [];
+    /** Log tab: fold runs of the same message into one line with a count. */
+    collapse = false;
     visibleCalls: NetworkCall[] = [];
     hasCurlLines = false;
 
     private tracker = new NetworkTracker();
     private pending: string[] = [];
+    private pendingCdp: CdpEvent[] = [];
+    private cdp?: CdpSession;
     private timer?: ReturnType<typeof setInterval>;
 
     constructor(private route: ActivatedRoute, private adb: AdbService, private cdr: ChangeDetectorRef) {}
 
     async ngOnInit(): Promise<void> {
+        if (this.route.snapshot.data['feed'] === 'cdp') {
+            await this.startCdp();
+            return;
+        }
         const target = readLogTarget(this.route.snapshot.queryParamMap, this.route.snapshot.data);
         if (!target) {
             this.fail('No device or app selected — open this from the Apps list.');
@@ -82,9 +103,37 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         this.cdr.detectChanges();
     }
 
+    private async startCdp(): Promise<void> {
+        this.feed = 'cdp';
+        this.level = 'D';
+        const target = readCdpTarget(this.route.snapshot.queryParamMap);
+        if (!target) {
+            this.fail('No device or app selected — open this from the Apps list.');
+            return;
+        }
+        this.name = target.name;
+        this.pkg = `${target.host}:${target.port}`;
+        this.timer = setInterval(() => this.flush(), 250);
+        try {
+            const url = await discoverTarget(target.host, target.port, target.match);
+            this.cdp = new CdpSession(url, {event: e => this.pushCdp(e), closed: () => this.ended()});
+            await this.cdp.open();
+            this.status = 'live';
+        } catch (e) {
+            this.fail(extractMessage(e, 'Could not attach to the app'));
+        }
+        this.cdr.detectChanges();
+    }
+
     ngOnDestroy(): void {
         clearInterval(this.timer);
-        this.adb.logcatStop().catch(() => {});
+        if (this.feed === 'cdp') this.cdp?.close();
+        else this.adb.logcatStop().catch(() => {});
+    }
+
+    private pushCdp(e: CdpEvent): void {
+        this.pendingCdp.push(e);
+        if (this.pendingCdp.length > MAX_PENDING) this.pendingCdp.splice(0, MAX_PENDING / 5);
     }
 
     private push(line: string): void {
@@ -103,7 +152,7 @@ export class LogViewerComponent implements OnInit, OnDestroy {
     }
 
     private flush(): void {
-        if (this.paused || !this.pending.length) return;
+        if (this.paused || (!this.pending.length && !this.pendingCdp.length)) return;
         const batch = this.pending.splice(0);
         for (const raw of batch) {
             const line = parseLine(raw);
@@ -112,6 +161,11 @@ export class LogViewerComponent implements OnInit, OnDestroy {
             if (line.tag === CURL_TAG) this.hasCurlLines = true;
             const call = this.tracker.feed(line);
             if (call && !this.calls.includes(call)) this.calls.push(call);
+        }
+        // A call is queued again each time it changes, so the list redraws as its response arrives.
+        for (const e of this.pendingCdp.splice(0)) {
+            if ('line' in e) this.lines.push(e.line);
+            else if (!this.calls.includes(e.call)) this.calls.push(e.call);
         }
         if (this.lines.length > KEEP) this.lines.splice(0, this.lines.length - KEEP);
         this.dropOldCalls();
@@ -136,13 +190,11 @@ export class LogViewerComponent implements OnInit, OnDestroy {
 
     /** Re-applies the level and search filters. */
     refresh(): void {
-        const q = this.search.trim().toLowerCase();
+        const q = parseQuery(this.search);
         const min = LEVELS.indexOf(this.level);
-        this.visibleLines = this.lines
-            .filter(l => LEVELS.indexOf(l.level) >= min && (!q || l.raw.toLowerCase().includes(q)))
-            .slice(-SHOWN);
-        this.visibleCalls = this.calls
-            .filter(c => !q || `${c.method} ${c.url} ${c.status}`.toLowerCase().includes(q));
+        const shown = this.lines.filter(l => LEVELS.indexOf(l.level) >= min && matchesQuery(l.raw, q));
+        this.visibleLines = (this.collapse ? collapseRepeats(shown) : shown).slice(-SHOWN);
+        this.visibleCalls = this.calls.filter(c => matchesQuery(`${c.method} ${c.url} ${c.status}`, q));
     }
 
     views(c: NetworkCall, side: Side): View[] { return viewsFor(c, side); }
@@ -190,6 +242,51 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         this.cdr.detectChanges();
     }
 
+    /** A click selects the row and, since WebKit does not focus a button on click, focuses it, so the arrow keys carry on from it. */
+    pick(c: NetworkCall, event: Event): void {
+        this.selected = c;
+        (event.currentTarget as HTMLElement).focus({preventScroll: true});
+    }
+
+    /** Up / Down on the request list move to the previous / next request instead of scrolling the list. */
+    onRowKey(event: KeyboardEvent): void {
+        const i = nextRow(event.key, this.selected ? this.visibleCalls.indexOf(this.selected) : -1, this.visibleCalls.length);
+        if (i === null) return;
+        event.preventDefault();
+        this.selected = this.visibleCalls[i];
+        const row = this.scroller?.nativeElement.querySelectorAll<HTMLElement>('.row')[i];
+        row?.focus({preventScroll: true});
+        row?.scrollIntoView({block: 'nearest'});
+    }
+
+    /** Saves what the open tab lists, all of it, not only what the filter leaves: the log lines, or every request. */
+    async save(): Promise<void> {
+        const network = this.tab === 'network';
+        const text = network
+            ? callsToText(this.calls, this.showSecrets)
+            : this.lines.map(l => this.text(l)).join('\n') + '\n';
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        const who = (this.name || 'app').replace(/[^\w.-]+/g, '_');
+        try {
+            const path = await showSaveDialog({defaultPath: `${who}_${network ? 'network' : 'log'}_${stamp}.txt`});
+            if (!path) return;
+            await writeTextFile(path, text);
+            this.saved = `Saved to ${path}`;
+        } catch (e) {
+            this.saved = extractMessage(e, 'Could not save the log');
+        }
+        this.cdr.detectChanges();
+    }
+
+    get nothingToSave(): boolean { return this.tab === 'network' ? !this.calls.length : !this.lines.length; }
+
+    manifestOf(c: NetworkCall): string | null { return manifestUrl(c); }
+
+    openManifest(c: NetworkCall): void {
+        const url = manifestUrl(c);
+        if (url) openUrl(url).catch(() => this.copy(url, 'Could not open it: URL copied'));
+    }
+
     copyCurl(c: NetworkCall): void { this.copy(toCurl(c), 'cURL copied'); }
 
     /** The text of whatever viewer is open, for the Copy button beside its tabs. */
@@ -210,6 +307,7 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         this.calls = [];
         this.selected = null;
         this.tracker = new NetworkTracker();
+        this.cdp?.forget();
         this.refresh();
     }
 

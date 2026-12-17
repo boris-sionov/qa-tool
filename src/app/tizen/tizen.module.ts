@@ -6,6 +6,7 @@ import {NgbModalModule, NgbTooltipModule} from '@ng-bootstrap/ng-bootstrap';
 import {PlatformRailComponent} from '../shared/components/platform-rail/platform-rail.component';
 
 import {SharedModule} from '../shared/shared.module';
+import {LogViewerComponent} from '../shared/components/log-viewer/log-viewer.component';
 import {TizenAppsComponent} from './apps/tizen-apps.component';
 import {TizenDevicesComponent} from './devices/tizen-devices.component';
 import {DeviceListComponent} from '../shared/components/device-list/device-list.component';
@@ -21,6 +22,7 @@ const routes: Routes = [
         component: TizenComponent,
         children: [
             {path: 'apps', component: TizenAppsComponent},
+            {path: 'logs', component: LogViewerComponent, data: {feed: 'cdp'}},
             {path: 'info', component: TizenInfoComponent},
             {path: 'devices', component: TizenDevicesComponent},
             {path: '', redirectTo: 'apps', pathMatch: 'full'},

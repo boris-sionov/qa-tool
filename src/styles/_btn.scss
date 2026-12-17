@@ -107,6 +107,20 @@
   &:active:not(:disabled):not(.disabled) { transform: translateY(0); filter: brightness(0.96); }
 }
 
+// The safe choice of a dialog that also offers a destructive one: solid green, built like btn-danger-solid.
+@mixin btn-safe {
+  --bs-btn-disabled-bg: #16A34A;
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-border-color: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  background: linear-gradient(180deg, #2FD070 0%, #16A34A 100%);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 16px -6px rgba(22, 163, 74, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+
+  &:hover:not(:disabled):not(.disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+  &:active:not(:disabled):not(.disabled) { transform: translateY(0); filter: brightness(0.96); }
+}
+
 @mixin btn-warning {
   --bs-btn-disabled-bg: rgba(250, 204, 21, 0.1);
   --bs-btn-disabled-color: #FACC15;

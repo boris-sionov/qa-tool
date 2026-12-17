@@ -19,6 +19,8 @@ permissions = [
   "allow-adb-launch",
   "allow-adb-force-stop",
   "allow-adb-is-foreground",
+  "allow-adb-key-event",
+  "allow-adb-input-text",
   "allow-adb-uninstall",
   "allow-adb-screenshot",
   "allow-adb-open-remote-pairing",

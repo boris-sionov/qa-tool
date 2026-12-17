@@ -1013,6 +1013,8 @@ pub(crate) async fn tizen_install(serial: String, file_path: String) -> Result<S
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "app.wgt".to_string());
+    // The shell on the TV gets this path unquoted, so a name like `x (1).wgt` has to be made safe first.
+    let file_name = tv_safe_file_name(&file_name);
 
     // All packages land in the same temp dir so widget.license is a sibling
     let remote_dir  = "/opt/usr/apps/tmp";
@@ -1087,12 +1089,19 @@ pub(crate) async fn tizen_uninstall(
     for command in commands {
         let cmd_str = command.join(" ");
         let serial2 = serial.clone();
-        let task = tokio::task::spawn_blocking(move || tizen_run_shell(&serial2, &cmd_str));
+        let run_cmd = cmd_str.clone();
+        let task = tokio::task::spawn_blocking(move || tizen_run_shell(&serial2, &run_cmd));
         match tokio::time::timeout(Duration::from_secs(20), task).await {
+            // The TV answers a refused uninstall as ordinary shell output ("… uninstall
+            // failed[…]"), not as a shell error, so the text has to be read — otherwise a refusal
+            // counts as success and the app is still there afterwards.
+            Ok(Ok(Ok(out))) if out.to_lowercase().contains("fail") => {
+                errors.push(format!("{cmd_str}: {}", out.trim()));
+            }
             Ok(Ok(Ok(out))) => return Ok(out),
-            Ok(Ok(Err(e))) => errors.push(e.to_string()),
+            Ok(Ok(Err(e))) => errors.push(format!("{cmd_str}: {e}")),
             Ok(Err(e)) => errors.push(format!("task failed: {e}")),
-            Err(_) => errors.push("timed out".to_owned()),
+            Err(_) => errors.push(format!("{cmd_str}: timed out")),
         }
     }
 
@@ -1646,6 +1655,11 @@ fn install_on_tv(
     }
     let mut answers = Vec::new();
 
+    // The name on the TV is ours to choose, so it is made safe: the TV's shell gets the path unquoted,
+    // and a downloaded copy named `… (1).wgt` made `vd_appinstall` answer nothing at all (2026-12-13).
+    let file_name = tv_safe_file_name(file_name);
+    let file_name = file_name.as_str();
+
     // The package goes to the CLI's work folder on the TV. A retail TV refuses a push anywhere else
     // (`/opt/usr/apps/tmp`: "You cannot push files to this path", checked 2026-12-01).
     let remote_path = format!("/home/owner/share/tmp/sdk_tools/{file_name}");
@@ -1664,6 +1678,50 @@ fn install_on_tv(
     }
 
     Err(Error::new(format!("The TV did not confirm the install.\n{}", answers.join("\n"))))
+}
+
+/// A file name that is safe to put, unquoted, in a command for the TV's shell: letters, digits, `.`, `_`
+/// and `-` stay, everything else (spaces, brackets, Hebrew, quotes) becomes `_`. The extension survives.
+/// Browsers name a second download `name (1).wgt`; sent as it was, the TV's shell read the space as the
+/// end of the path and `vd_appinstall` gave no answer.
+fn tv_safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.').to_owned();
+    if cleaned.is_empty() { "package.wgt".to_owned() } else { cleaned }
+}
+
+#[cfg(test)]
+mod tv_safe_file_name_tests {
+    use super::tv_safe_file_name;
+
+    #[test]
+    fn a_second_download_loses_its_space_and_brackets() {
+        assert_eq!(
+            tv_safe_file_name("freetv-portal-samsung-tizen-uat-2026-12-09 (1).wgt"),
+            "freetv-portal-samsung-tizen-uat-2026-12-09__1_.wgt"
+        );
+    }
+
+    #[test]
+    fn a_clean_name_is_left_alone() {
+        assert_eq!(tv_safe_file_name("app-1.2.3_uat.wgt"), "app-1.2.3_uat.wgt");
+    }
+
+    #[test]
+    fn quotes_semicolons_and_hebrew_cannot_reach_the_shell() {
+        let n = tv_safe_file_name("a'b;c$(x)אבג.tpk");
+        assert!(n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')), "{n}");
+        assert!(n.ends_with(".tpk"));
+    }
+
+    #[test]
+    fn nothing_left_gets_a_default_name() {
+        assert_eq!(tv_safe_file_name("..."), "package.wgt");
+        assert_eq!(tv_safe_file_name(""), "package.wgt");
+    }
 }
 
 /// The Tizen CLI's own test: a line of the TV's answer says "install completed".
@@ -1823,6 +1881,20 @@ mod tv_install_tests {
         println!("duid: {:?}", read_duid(&tv));
         for cmd in ["0 getduid", "0 vd_appinstall", "0 appinstall", "0 vd_appinstall X.Y /opt/usr/apps/tmp/none.wgt", "0 appinstall X.Y /opt/usr/apps/tmp/none.wgt"] {
             println!("--- {cmd}\n{:?}", tizen_run_shell(&tv, cmd));
+        }
+    }
+
+    /// Lists the TV's apps; with `QA_APP=<app id>` also runs the real uninstall on it:
+    /// `QA_TV=192.168.1.145:26101 [QA_APP=mQW7KpVv5g.FreeTV] cargo test -p qa-tool live_uninstall -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_uninstall() {
+        let tv = std::env::var("QA_TV").expect("set QA_TV=<ip>:26101");
+        println!("--- vd_applist\n{:?}", tizen_run_shell(&tv, "0 vd_applist"));
+        if let Ok(app) = std::env::var("QA_APP") {
+            let result = tauri::async_runtime::block_on(tizen_uninstall(tv.clone(), app, None));
+            println!("--- tizen_uninstall\n{result:?}");
+            println!("--- vd_applist after\n{:?}", tizen_run_shell(&tv, "0 vd_applist"));
         }
     }
 
@@ -2289,6 +2361,8 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb::adb_launch,
             super::adb::adb_force_stop,
             super::adb::adb_is_foreground,
+            super::adb::adb_key_event,
+            super::adb::adb_input_text,
             super::adb::adb_uninstall,
             super::adb::adb_screenshot,
             super::adb::adb_open_remote_pairing,

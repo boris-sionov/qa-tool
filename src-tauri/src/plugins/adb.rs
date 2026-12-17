@@ -339,9 +339,93 @@ pub(crate) async fn adb_open_remote_pairing<R: Runtime>(app: AppHandle<R>, seria
     Err(Error::new(format!("This TV has no screen for adding a remote: {}", last.trim())))
 }
 
+/// Presses remote keys in order: `KEYCODE_DPAD_UP`, `KEYCODE_HOME`, …
+///
+/// Several keys go in one `input keyevent A B C`: where `input` starts a new process per call
+/// (about a second each), a burst of presses would otherwise trail far behind the clicks.
 #[tauri::command]
-pub(crate) async fn adb_uninstall<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<(), Error> {
-    run_adb(&app, &["-s", &serial, "uninstall", &package_id]).await?;
+pub(crate) async fn adb_key_event<R: Runtime>(app: AppHandle<R>, serial: String, keycodes: Vec<String>) -> Result<(), Error> {
+    if let Some(bad) = bad_keycode(&keycodes) {
+        return Err(Error::new(format!("Invalid keycode: {bad}")));
+    }
+    // Google TV ignores an injected KEYCODE_SETTINGS (seen on a MiTV-AFKR0), so that key opens
+    // the Settings app instead, between the keys around it.
+    for (i, run) in keycodes.split(|k| k == "KEYCODE_SETTINGS").enumerate() {
+        if i > 0 {
+            run_adb(&app, &["-s", &serial, "shell", "am", "start", "-a", "android.settings.SETTINGS"]).await?;
+        }
+        if !run.is_empty() {
+            run_input(&app, &serial, &format!("keyevent {}", run.join(" "))).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Types into the focused field, as the TV's on-screen keyboard would.
+#[tauri::command]
+pub(crate) async fn adb_input_text<R: Runtime>(app: AppHandle<R>, serial: String, text: String) -> Result<(), Error> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    check_text(&text).map_err(Error::new)?;
+    run_input(&app, &serial, &input_text_args(&text)).await
+}
+
+/// The first keycode that is not a bare name or number. `adb shell` hands its arguments to the
+/// TV's shell as one string, so anything but letters, digits and `_` (or nothing at all) is refused.
+fn bad_keycode(keycodes: &[String]) -> Option<&String> {
+    keycodes.iter().find(|k| k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+/// `input text` cannot type non-ASCII (Hebrew, accents): it drops the characters and still exits 0,
+/// so the field would stay empty with no error. Refuse it up front, with a message QA can act on.
+fn check_text(text: &str) -> Result<(), String> {
+    if text.is_ascii() {
+        Ok(())
+    } else {
+        Err("The TV's text input takes English letters, digits and symbols only (no Hebrew or other scripts).".to_string())
+    }
+}
+
+/// `input text` reads `%s` as a space and splits on real ones; the whole argument is
+/// single-quoted for the TV's shell, so `&`, `;`, `$` and quotes arrive as typed.
+fn input_text_args(text: &str) -> String {
+    let arg = text.replace(' ', "%s").replace('\'', r"'\''");
+    format!("text '{arg}'")
+}
+
+/// `cmd input …` talks to the running input service and answers in well under 100 ms;
+/// `input …` starts a fresh app_process each time and takes about a second. Firmware without
+/// the `cmd` form gets the slow one. It says so on **stderr** and still exits 0 — a Xiaomi
+/// MiTV-AFKR0 (Android 11) answers `No shell command implementation.` — hence the `2>&1`:
+/// without it the failure reads as an empty, successful press and no key reaches the TV.
+async fn run_input<R: Runtime>(app: &AppHandle<R>, serial: &str, args: &str) -> Result<(), Error> {
+    match run_adb(app, &["-s", serial, "shell", &format!("cmd input {args} 2>&1")]).await {
+        Ok(out) if out.trim().is_empty() => Ok(()),
+        _ => run_adb(app, &["-s", serial, "shell", &format!("input {args}")]).await.map(|_| ()),
+    }
+}
+
+/// `-k` removes the app but keeps its data and cache, so an older build installed afterwards can
+/// find the login again.
+fn uninstall_args(serial: &str, package_id: &str, keep_data: bool) -> Vec<String> {
+    let mut args = vec!["-s".to_string(), serial.to_string(), "uninstall".to_string()];
+    if keep_data {
+        args.push("-k".to_string());
+    }
+    args.push(package_id.to_string());
+    args
+}
+
+#[tauri::command]
+pub(crate) async fn adb_uninstall<R: Runtime>(
+    app: AppHandle<R>,
+    serial: String,
+    package_id: String,
+    keep_data: Option<bool>,
+) -> Result<(), Error> {
+    let args = uninstall_args(&serial, &package_id, keep_data.unwrap_or(false));
+    run_adb(&app, &args.iter().map(String::as_str).collect::<Vec<_>>()).await?;
     Ok(())
 }
 
@@ -366,7 +450,13 @@ pub(crate) async fn adb_install<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{derived_name, parse_resolved_component};
+    use super::{bad_keycode, check_text, derived_name, input_text_args, parse_resolved_component, uninstall_args};
+
+    #[test]
+    fn uninstall_keeps_the_data_only_when_asked() {
+        assert_eq!(uninstall_args("tv:5555", "a.b", true), ["-s", "tv:5555", "uninstall", "-k", "a.b"]);
+        assert_eq!(uninstall_args("tv:5555", "a.b", false), ["-s", "tv:5555", "uninstall", "a.b"]);
+    }
 
     #[test]
     fn resolved_component_skips_the_priority_header() {
@@ -387,5 +477,31 @@ mod tests {
         assert_eq!(derived_name("il.co.stingtv.atv"), "Stingtv");
         // Nothing but generic segments: the id itself, rather than an empty row.
         assert_eq!(derived_name("tv.android"), "Tv.android");
+    }
+
+    #[test]
+    fn input_text_survives_the_shell() {
+        assert_eq!(input_text_args("free tv"), "text 'free%stv'");
+        assert_eq!(input_text_args("it's $HOME & co"), r"text 'it'\''s%s$HOME%s&%sco'");
+    }
+
+    #[test]
+    fn bad_keycode_lets_names_and_numbers_through() {
+        let ok = vec!["KEYCODE_DPAD_UP".to_string(), "66".to_string()];
+        assert_eq!(bad_keycode(&ok), None);
+    }
+
+    #[test]
+    fn bad_keycode_refuses_shell_text_and_empty() {
+        let bad = vec!["KEYCODE_HOME".to_string(), "KEYCODE_UP; reboot".to_string()];
+        assert_eq!(bad_keycode(&bad), Some(&"KEYCODE_UP; reboot".to_string()));
+        assert!(bad_keycode(&["".to_string()]).is_some());
+    }
+
+    #[test]
+    fn check_text_is_ascii_only() {
+        assert!(check_text("free tv 123 & co").is_ok());
+        assert!(check_text("שלום").is_err());
+        assert!(check_text("café").is_err());
     }
 }

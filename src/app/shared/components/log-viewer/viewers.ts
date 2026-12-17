@@ -1,4 +1,4 @@
-import {NetworkCall} from './logcat';
+import {maskLine, NetworkCall} from './logcat';
 
 /** The viewers under a pane, named as Charles names them. */
 export type View = 'headers' | 'query' | 'json' | 'jsontext' | 'text' | 'javascript' | 'hex' | 'raw';
@@ -104,11 +104,48 @@ export function rawText(c: NetworkCall, side: Side): string {
     return [start, ...hs, '', bodyOf(c, side)].join('\n');
 }
 
+/**
+ * Every call as one text file: a heading line, then the request and the response as they went over the wire.
+ * Tokens are masked line by line (`maskLine` only looks at the end of a line) unless `showSecrets`.
+ */
+export function callsToText(calls: NetworkCall[], showSecrets: boolean): string {
+    const mask = (text: string) => showSecrets ? text : text.split('\n').map(maskLine).join('\n');
+    return calls.map(c => [
+        `=== ${c.time}  ${c.method} ${c.url}  ->  ${c.status ?? 'no response'}${c.ms === null ? '' : `  ${c.ms} ms`}`,
+        '--- Request', mask(rawText(c, 'req')),
+        '--- Response', mask(rawText(c, 'res')),
+    ].join('\n')).join('\n\n') + '\n';
+}
+
+/** Where the arrow keys move the selection in a list of `count` rows: Up / Down by one, Home / End to the ends; null for any other key. */
+export function nextRow(key: string, current: number, count: number): number | null {
+    if (!count) return null;
+    switch (key) {
+        case 'ArrowDown': return Math.min(count - 1, current + 1);
+        case 'ArrowUp': return Math.max(0, current < 0 ? 0 : current - 1);
+        case 'Home': return 0;
+        case 'End': return count - 1;
+        default: return null;
+    }
+}
+
 export function toCurl(c: NetworkCall): string {
     const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
     const parts = [`curl -X ${c.method} ${q(c.url)}`, ...c.reqHeaders.map(h => `-H ${q(`${h[0]}: ${h[1]}`)}`)];
     if (c.reqBody) parts.push(`--data-raw ${q(c.reqBody)}`);
     return parts.join(' \\\n  ');
+}
+
+const MANIFEST_SRC = /"sources"\s*:\s*\{\s*"[^"]+"\s*:\s*\[\s*\{\s*"src"\s*:\s*"([^"]+)"/;
+
+/**
+ * The stream manifest a playlist response points at (`sources.<DASH|HLS…>[0].src`), as a full URL; null for any
+ * other call. The player fetches the manifest itself, so it is not a call in this list: this is the way to it.
+ * Read with a pattern rather than JSON.parse, which would fail on a body the logger cut after the sources.
+ */
+export function manifestUrl(c: NetworkCall): string | null {
+    const src = MANIFEST_SRC.exec(c.resBody)?.[1];
+    return src ? src.replace(/^\/\//, 'https://') : null;
 }
 
 const PAGE = 200;
