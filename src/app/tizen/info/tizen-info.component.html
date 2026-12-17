@@ -3,7 +3,7 @@
     <app-device-chip class="info-chip" [name]="device.name" (back)="state.select(null)"></app-device-chip>
   }
   @if (!device) {
-    <app-device-picker kicker="Samsung" [devices]="pickerDevices" (pick)="pick($event)"></app-device-picker>
+    <app-device-picker kicker="Samsung" [devices]="pickerDevices" (pick)="pick($event)" (scan)="scanForTv()"></app-device-picker>
   } @else if (loading) {
     <app-spinner size="lg" [center]="true"></app-spinner>
   } @else if (error) {

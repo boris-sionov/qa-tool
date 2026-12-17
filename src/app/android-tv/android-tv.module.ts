@@ -2,7 +2,7 @@ import {NgModule} from '@angular/core';
 import {CommonModule} from '@angular/common';
 import {RouterModule, Routes} from '@angular/router';
 import {FormsModule} from '@angular/forms';
-import {NgbDropdownModule, NgbTooltipModule} from '@ng-bootstrap/ng-bootstrap';
+import {NgbTooltipModule} from '@ng-bootstrap/ng-bootstrap';
 import {PlatformRailComponent} from '../shared/components/platform-rail/platform-rail.component';
 
 import {SharedModule} from '../shared/shared.module';
@@ -13,9 +13,9 @@ import {AndroidTvDevicesComponent} from './devices/android-tv-devices.component'
 import {AndroidTvWizardComponent} from './wizard/android-tv-wizard.component';
 import {ApkLibraryComponent} from './library/apk-library.component';
 import {FirebaseBuildsComponent} from './library/firebase-builds.component';
-import {AndroidTvLogsComponent} from './logs/android-tv-logs.component';
-import {CollectLogsComponent} from './logs/collect-logs.component';
+import {LogViewerComponent} from '../shared/components/log-viewer/log-viewer.component';
 import {DeviceListComponent} from '../shared/components/device-list/device-list.component';
+import {ManageHeaderComponent} from '../shared/components/manage-header/manage-header.component';
 import {AdbApprovalComponent} from './approval/adb-approval.component';
 
 const routes: Routes = [
@@ -24,7 +24,7 @@ const routes: Routes = [
         component: AndroidTvComponent,
         children: [
             {path: 'apps', component: AndroidTvAppsComponent},
-            {path: 'logs', component: AndroidTvLogsComponent},
+            {path: 'logs', component: LogViewerComponent},
             {path: 'info', component: AndroidTvInfoComponent},
             {path: 'devices', component: AndroidTvDevicesComponent},
             {path: '', redirectTo: 'apps', pathMatch: 'full'},
@@ -42,17 +42,15 @@ const routes: Routes = [
         ApkLibraryComponent,
         FirebaseBuildsComponent,
         AdbApprovalComponent,
-        AndroidTvLogsComponent,
-        CollectLogsComponent,
     ],
     imports: [
         PlatformRailComponent,
         DeviceListComponent,
+        ManageHeaderComponent,
         CommonModule,
         FormsModule,
         SharedModule,
         NgbTooltipModule,
-        NgbDropdownModule,
         RouterModule.forChild(routes),
     ],
 })

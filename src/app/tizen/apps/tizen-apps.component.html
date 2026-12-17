@@ -30,9 +30,9 @@
 
   <div class="p-4 flex-fill overflow-auto">
     @if (!serial) {
-      <app-device-picker kicker="Samsung" [devices]="pickerDevices" (pick)="pick($event)"></app-device-picker>
+      <app-device-picker kicker="Samsung" [devices]="pickerDevices" (pick)="pick($event)" (scan)="scanForTv()"></app-device-picker>
     } @else if (appsError) {
-      <app-error-card title="Unable to get installed apps" [error]="appsError" (retry)="loadApps(true)">
+      <app-error-card title="Unable to get installed apps" [error]="appsError" [check]="checkConnection" (retry)="loadApps(true)">
       </app-error-card>
     } @else if (loadingApps || apps === null) {
       <app-loading-card></app-loading-card>
@@ -69,20 +69,24 @@
                 </div>
               </div>
               <div class="app-actions">
-                @if (canInspect(app)) {
-                  <button class="app-action secondary" type="button" aria-label="Inspect"
-                          (click)="inspectApp(app)" [disabled]="!!inspecting">
-                    @if (inspecting === app.id) {
-                      <app-spinner size="sm" tone="inherit"></app-spinner>
-                    } @else {
-                      <i class="bi bi-search"></i>
-                    }
-                    <span>Inspect</span>
-                  </button>
-                }
-                <button class="app-action primary" type="button" aria-label="Launch" (click)="launchApp(app)">
-                  <i class="bi bi-play-fill"></i>
-                  <span>Launch</span>
+                <button class="app-action secondary" type="button" aria-label="Inspect"
+                        (click)="inspectApp(app)" [disabled]="!!inspecting">
+                  @if (inspecting === app.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                  } @else {
+                    <i class="bi bi-search"></i>
+                  }
+                  <span>Inspect</span>
+                </button>
+                <button class="app-action primary" type="button" aria-label="Launch"
+                        [disabled]="launching === app.id" (click)="launchApp(app)">
+                  @if (launching === app.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                    <span>Opening</span>
+                  } @else {
+                    <i class="bi bi-play-fill"></i>
+                    <span>Launch</span>
+                  }
                 </button>
                 <button class="app-action warning" type="button" aria-label="Kill" (click)="killApp(app)"
                         [disabled]="killing === app.id">
@@ -105,4 +109,5 @@
     }
   </div>
 
+  <app-package-drop platform="tizen" [enabled]="!!selected && !!serial && !installing" [deviceName]="selected?.name ?? ''" (files)="onDrop($event)"></app-package-drop>
 </div>

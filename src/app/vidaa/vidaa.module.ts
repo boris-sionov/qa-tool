@@ -2,7 +2,7 @@ import {CommonModule} from '@angular/common';
 import {NgModule} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {RouterModule, Routes} from '@angular/router';
-import {NgbModalModule, NgbTooltipModule} from '@ng-bootstrap/ng-bootstrap';
+import {NgbModalModule} from '@ng-bootstrap/ng-bootstrap';
 import {PlatformRailComponent} from '../shared/components/platform-rail/platform-rail.component';
 
 import {SharedModule} from '../shared/shared.module';
@@ -30,7 +30,6 @@ const routes: Routes = [
         FormsModule,
         SharedModule,
         NgbModalModule,
-        NgbTooltipModule,
         RouterModule.forChild(routes),
     ],
 })

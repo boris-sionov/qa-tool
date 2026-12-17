@@ -3,7 +3,6 @@ import {CommonModule, NgOptimizedImage} from '@angular/common';
 
 import {AppsRoutingModule} from './apps-routing.module';
 import {AppsComponent} from "./apps.component";
-import {ChannelComponent} from "./channel/channel.component";
 import {InstalledComponent} from "./installed/installed.component";
 import {NgbDropdownModule, NgbNavModule, NgbPaginationModule, NgbProgressbar} from "@ng-bootstrap/ng-bootstrap";
 import {SharedModule} from "../shared/shared.module";
@@ -14,7 +13,6 @@ import {FormsModule} from "@angular/forms";
     declarations: [
         AppsComponent,
         InstalledComponent,
-        ChannelComponent,
         HbchannelRemoveComponent,
     ],
     imports: [

@@ -11,6 +11,7 @@ $text-muted: rgba(168, 184, 204, 0.4);
 $border-color: rgba(91, 159, 245, 0.2);
 
 .progress-dialog {
+  position: relative;
   background: linear-gradient(135deg, $bg-light 0%, $bg-dark 100%);
   border-radius: 20px;
   padding: 28px;
@@ -161,4 +162,26 @@ $border-color: rgba(91, 159, 245, 0.2);
       }
     }
   }
+}
+
+.progress-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: $text-secondary;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+
+  &:hover { background: rgba(255, 255, 255, 0.08); color: $text-primary; }
+  &:focus-visible { outline: 2px solid $primary-blue; outline-offset: 1px; }
 }

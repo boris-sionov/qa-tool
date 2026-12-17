@@ -1,5 +1,5 @@
-import {Component, NgZone} from '@angular/core';
-import {NgbModal, NgbModalRef} from '@ng-bootstrap/ng-bootstrap';
+import {Component, inject, NgZone} from '@angular/core';
+import {NgbActiveModal, NgbModal, NgbModalRef} from '@ng-bootstrap/ng-bootstrap';
 
 export interface ProgressStep {
     key: string;
@@ -22,6 +22,9 @@ export class ProgressDialogComponent {
     steps: ProgressStep[] = [];
     currentStepKey?: string;
     hasFailed = false;
+    /** Shows an X that hides the dialog. The work behind it carries on; only the window goes. */
+    closable = false;
+    private readonly active = inject(NgbActiveModal, {optional: true});
 
     protected readonly isNaN = isNaN;
 
@@ -46,7 +49,7 @@ export class ProgressDialogComponent {
         });
     }
 
-    updateSecondary(message?: string, progress?: number): void {
+    updateSecondary(progress?: number): void {
         this.zone.run(() => { this.secondaryProgress = progress; });
     }
 
@@ -59,11 +62,18 @@ export class ProgressDialogComponent {
         return 'pending';
     }
 
-    static open(service: NgbModal): NgbModalRef {
-        return service.open(ProgressDialogComponent, {
+    hide(): void {
+        this.active?.close();
+    }
+
+    /** `closable`: an install, which QA may want out of the way while it runs. */
+    static open(service: NgbModal, options: {closable?: boolean} = {}): NgbModalRef {
+        const ref = service.open(ProgressDialogComponent, {
             centered: true,
             backdrop: 'static',
             keyboard: false
         });
+        (ref.componentInstance as ProgressDialogComponent).closable = !!options.closable;
+        return ref;
     }
 }

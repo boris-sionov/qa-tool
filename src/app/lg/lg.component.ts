@@ -1,30 +1,21 @@
 import {ScannedTv} from "../shared/components/scan-devices/scan-devices.component";
-import {Component, ElementRef, HostListener, Injector, OnInit, ViewChild} from '@angular/core';
+import {Component, Injector} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {DeviceManagerService} from '../core/services';
 import {WizardComponent} from "../add-device/wizard/wizard.component";
 import {noop} from "rxjs";
-import {APP_VERSION} from '../core/build-info';
-import {DeviceChooserComponent} from "./device-chooser/device-chooser.component";
-import {DevicesComponent} from "../devices/devices.component";
 
 @Component({
     selector: 'app-lg',
     templateUrl: './lg.component.html',
     styleUrls: ['./lg.component.scss']
 })
-export class LgComponent implements OnInit {
-
-    appVersion: string;
-    @ViewChild('appNav', {static: true})
-    appNav?: ElementRef<HTMLElement>;
-    appNavTooltipDirection: string = 'right';
+export class LgComponent {
 
     constructor(
         public deviceManager: DeviceManagerService,
         private modalService: NgbModal,
     ) {
-        this.appVersion = APP_VERSION;
     }
 
     /** `scanned`: a TV Scan Devices found, whose address and name the form starts with. */
@@ -64,35 +55,5 @@ export class LgComponent implements OnInit {
         event.stopPropagation();
         event.preventDefault();
         return false;
-    }
-
-    openDeviceChooser(): void {
-        this.modalService.open(DeviceChooserComponent, {
-            size: 'sm',
-            centered: true,
-        }).result.then((device) => this.deviceManager.select(device.name)).catch(noop);
-    }
-
-    ngOnInit(): void {
-        this.updateTooltipDirection();
-    }
-
-    @HostListener('window:resize')
-    onResize(): void {
-        this.updateTooltipDirection();
-    }
-
-    private updateTooltipDirection(): void {
-        const flexDirection = this.appNav?.nativeElement?.computedStyleMap()?.get('flex-direction');
-        if (!(flexDirection instanceof CSSKeywordValue)) {
-            return;
-        }
-        this.appNavTooltipDirection = flexDirection.value === 'row' ? 'top' : 'right';
-    }
-
-    openDevices() {
-        this.modalService.open(DevicesComponent, {
-            scrollable: true
-        });
     }
 }

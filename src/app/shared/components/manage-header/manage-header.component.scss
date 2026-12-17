@@ -1,0 +1,71 @@
+@use '../../../../styles/btn' as *;
+$text-secondary: #A8B8CC;
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
+}
+
+.titles {
+  flex: 1 1 220px;
+  min-width: 0;
+
+  h1 { margin: 0 0 4px; font-size: 24px; font-weight: 700; color: #fff; letter-spacing: -0.4px; }
+  p { margin: 0; font-size: 13px; color: $text-secondary; }
+}
+
+.tools { display: flex; align-items: center; gap: 10px; }
+
+.add-btn { @include btn-base(40px); @include btn-primary; padding: 0 18px; white-space: nowrap; }
+.scan-btn { @include btn-base(40px); @include btn-secondary; padding: 0 16px; white-space: nowrap; }
+
+.menu-wrap { position: relative; display: flex; align-items: center; gap: 8px; }
+
+.more-btn {
+  @include btn-base(40px);
+  @include btn-secondary;
+  @include btn-icon(40px);
+  &.warn { @include btn-warning; }
+}
+
+.running { color: $text-secondary; }
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 210px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: #1a2744;
+  border: 1px solid rgba(91, 159, 245, 0.3);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: #fff;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) { background: rgba(91, 159, 245, 0.15); }
+  &.danger { color: #FF6B6B; &:hover:not(:disabled) { background: rgba(255, 107, 107, 0.14); } }
+  &.warn { color: #F59E0B; }
+  &:disabled { opacity: 0.45; }
+}
+
+:host { button:not(:disabled) { cursor: pointer !important; } button:disabled { cursor: not-allowed !important; } }

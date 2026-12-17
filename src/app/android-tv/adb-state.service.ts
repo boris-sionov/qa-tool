@@ -29,6 +29,8 @@ export type AdbConnection =
 const STORAGE_KEY = 'freetv-android-tv-devices';
 /** Written by older versions, which reopened on the last pick; now only cleaned up. */
 const SELECTED_STORAGE_KEY = 'freetv-android-tv-selected-device';
+/** A TV adb holds over the network (`192.168.1.20:5555`); USB phones and mDNS names do not match. */
+const TCP_SERIAL = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/;
 const LIBRARY_STORAGE_KEY = 'freetv-android-tv-apk-library';
 /** The team's library on freetv-server, reached over Tailscale. */
 export const DEFAULT_APK_LIBRARY = 'http://freetv-server:8090/';
@@ -112,6 +114,30 @@ export class AdbStateService {
         this.scanning$.next(false);
     }
 
+    /**
+     * The Reset button: saves the Android TVs adb holds over the network that are not saved yet,
+     * then scans as usual. A phone connected the same way is skipped (`ro.build.characteristics`
+     * has no `tv`), so it does not end up in the TV list.
+     */
+    async reset(): Promise<void> {
+        this.scanning$.next(true);
+        await this.discover().catch(() => undefined);
+        await this.scan();
+    }
+
+    private async discover(): Promise<void> {
+        const saved = new Set(this.getSavedDevices().map(deviceSerial));
+        const listed = await this.adb.listConnectedDevices();
+        for (const {serial, state} of listed) {
+            const match = TCP_SERIAL.exec(serial);
+            if (state !== 'device' || !match || saved.has(serial)) continue;
+            const characteristics = await this.adb.getProp(serial, 'ro.build.characteristics').catch(() => '');
+            if (!/\btv\b/i.test(characteristics)) continue;
+            const model = await this.adb.getProp(serial, 'ro.product.model').catch(() => '');
+            this.saveDevice({name: model.trim() || match[1], ip: match[1], port: Number(match[2]), lastConnected: Date.now()});
+        }
+    }
+
     /** Remembers that these TVs are connected now, for the "most recently connected first" order. */
     private stampConnected(serials: string[]): void {
         if (serials.length === 0) return;
@@ -187,6 +213,16 @@ export class AdbStateService {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
     }
 
+    /** Edit in place: `next` takes `old`'s spot (keeping what else was saved, like when it last connected), so a new address leaves no copy behind, and stays picked if `old` was. */
+    replaceDevice(old: SavedDevice, next: SavedDevice): void {
+        const same = (d: SavedDevice) => d.ip === old.ip && d.port === old.port;
+        const list = this.getSavedDevices();
+        const idx = list.findIndex(same);
+        if (idx >= 0) list[idx] = {...list[idx], ...next}; else list.push(next);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+        if (this.selected$.value && same(this.selected$.value)) this.select(next);
+    }
+
     removeDevice(device: SavedDevice): void {
         const list = this.getSavedDevices().filter(
             d => !(d.ip === device.ip && d.port === device.port)
@@ -195,6 +231,13 @@ export class AdbStateService {
         if (this.selected$.value?.ip === device.ip && this.selected$.value?.port === device.port) {
             this.select(null);
         }
+    }
+
+    /** Forgets every saved TV, and the open one with them. */
+    removeAllDevices(): void {
+        localStorage.setItem(STORAGE_KEY, '[]');
+        this.statuses$.next({});
+        this.select(null);
     }
 
     select(device: SavedDevice | null): void {

@@ -1,21 +1,17 @@
 use crate::app_dirs::{GetConfDir, GetSshDir, SetConfDir, SetSshDir};
 use crate::device_manager::io::{read, write};
 use crate::device_manager::{
-    novacom, Device, DeviceCheckConnection, DeviceManager, PrivateKey, PrivateKeyInfo,
+    novacom, Device, DeviceManager, PrivateKey, PrivateKeyInfo,
 };
 use crate::error::Error;
 use libssh_rs::{PublicKeyHashType, SshKey};
-use port_check::is_port_reachable_with_timeout;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use tokio::fs::{remove_file, File};
 use tokio::io::AsyncWriteExt;
 
 impl DeviceManager {
     pub async fn list(&self) -> Result<Vec<Device>, Error> {
-        let devices = read(&self.ensure_conf_dir()?).await?;
-        *self.devices.lock().unwrap() = devices.clone();
-        Ok(devices)
+        read(&self.ensure_conf_dir()?).await
     }
 
     pub async fn find(&self, name: &str) -> Result<Option<Device>, Error> {
@@ -138,20 +134,6 @@ impl DeviceManager {
                 Error::BadPassphrase
             }),
         }
-    }
-
-    pub async fn check_connection(&self, host: &str) -> Result<DeviceCheckConnection, Error> {
-        Ok(DeviceCheckConnection {
-            ssh_22: is_port_reachable_with_timeout(format!("{host}:22"), Duration::from_secs(10)),
-            ssh_9922: is_port_reachable_with_timeout(
-                format!("{host}:9922"),
-                Duration::from_secs(10),
-            ),
-            key_server: is_port_reachable_with_timeout(
-                format!("{host}:9991"),
-                Duration::from_secs(10),
-            ),
-        })
     }
 }
 

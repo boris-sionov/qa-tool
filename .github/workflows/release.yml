@@ -24,11 +24,10 @@ jobs:
         # `full` is QA Tool; `minimal` is QA Tool Lite, which hides the library / Confluence installs, the Samsung
         # remote and LG's SSAP pairing (see "Minimal Build" in AGENTS.md).
         variant: [ full, minimal ]
-        target: [ windows-x64, windows-arm64, linux-x86_64, linux-arm64, macos ]
+        # One installer per OS (Windows x64 setup.exe, Linux .deb, macOS .dmg); see "CI" in AGENTS.md.
+        target: [ windows-x64, linux-x86_64, linux-arm64, macos ]
         include:
           - target: windows-x64
-            os: windows-latest
-          - target: windows-arm64
             os: windows-latest
           - target: linux-x86_64
             os: ubuntu-24.04
@@ -128,48 +127,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path src-tauri\binaries | Out-Null
           powershell -ExecutionPolicy Bypass -File scripts/download-vcredist.ps1
 
-      - name: Copy binaries for ARM64 cross-compile (Windows)
-        if: matrix.target == 'windows-arm64'
-        shell: pwsh
-        run: |
-          Copy-Item src-tauri\binaries\adb-x86_64-pc-windows-msvc.exe `
-                    src-tauri\binaries\adb-aarch64-pc-windows-msvc.exe
-          Copy-Item src-tauri\binaries\sdb-x86_64-pc-windows-msvc.exe `
-                    src-tauri\binaries\sdb-aarch64-pc-windows-msvc.exe
-
-      - name: Copy binaries for the 32-bit build (Windows x64)
-        if: matrix.target == 'windows-x64'
-        shell: pwsh
-        run: |
-          Copy-Item src-tauri\binaries\adb-x86_64-pc-windows-msvc.exe `
-                    src-tauri\binaries\adb-i686-pc-windows-msvc.exe
-          Copy-Item src-tauri\binaries\sdb-x86_64-pc-windows-msvc.exe `
-                    src-tauri\binaries\sdb-i686-pc-windows-msvc.exe
-
+      # nsis only: the .msi does not run installer-hooks.nsh (VC++ runtime, firewall rules).
       - name: Build (Windows x64)
         if: matrix.target == 'windows-x64'
-        run: |
-          rustup target add i686-pc-windows-msvc
-          # PowerShell fails a step on its last command only, so a failed x64 bundle would pass.
-          npm run build -- --features=vendored-openssl --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run build -- --features=vendored-openssl --target i686-pc-windows-msvc
-
-      - name: Build (Windows ARM64)
-        if: matrix.target == 'windows-arm64'
-        run: |
-          rustup target add aarch64-pc-windows-msvc
-          npm run build -- --features=vendored-openssl --target aarch64-pc-windows-msvc
+        run: npm run build -- --features=vendored-openssl --bundles nsis --target x86_64-pc-windows-msvc
 
       - name: Build (Linux)
         if: startsWith(matrix.target, 'linux')
-        run: npm run build -- --features=vendored-openssl
+        run: npm run build -- --features=vendored-openssl --bundles deb
 
       - name: Build (macOS)
         if: matrix.target == 'macos'
         run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
-          npm run build -- --features=vendored-openssl --target universal-apple-darwin
+          npm run build -- --features=vendored-openssl --bundles dmg --target universal-apple-darwin
         env:
           CI: true
 
@@ -184,15 +155,13 @@ jobs:
           if [ "$QA_TOOL_MINIMAL" = "1" ]; then base=QA-Tool-Lite; else base=QA-Tool; fi
           mkdir -p release-files
           for f in target/release/bundle/*/* target/*/release/bundle/*/*; do
-            case "$f" in *.deb|*.rpm|*.AppImage|*.msi|*.exe|*.dmg) ;; *) continue ;; esac
+            case "$f" in *.deb|*.exe|*.dmg) ;; *) continue ;; esac
             name=$(basename "$f")
             case "$name" in
-              *universal*)                  platform=macos-intel-and-apple-silicon ;;
-              *_x64_*|*_x64-setup*)         platform=windows-x64 ;;
-              *_x86_*|*_x86-setup*)         platform=windows-32bit ;;
-              *_arm64_*.msi|*_arm64-setup*) platform=windows-arm64 ;;
-              *amd64*|*x86_64*)             platform=linux-x86_64 ;;
-              *arm64*|*aarch64*)            platform=linux-arm64 ;;
+              *universal*)          platform=macos-intel-and-apple-silicon ;;
+              *_x64-setup*)         platform=windows-x64 ;;
+              *amd64*|*x86_64*)     platform=linux-x86_64 ;;
+              *arm64*|*aarch64*)    platform=linux-arm64 ;;
               *) echo "No platform for $name" >&2; exit 1 ;;
             esac
             case "$name" in
@@ -220,3 +189,36 @@ jobs:
           omitBodyDuringUpdate: true
           omitPrereleaseDuringUpdate: true
           artifacts: "release-files/*"
+
+  # Tells people which of the files to download. Added once, after every build has attached its installer;
+  # the notes the release was written with stay as they are.
+  notes:
+    name: Add "Which file do I need?" to the notes
+    needs: release
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Append the download table
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          v=${TAG#v}
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          case "$body" in *"Which file do I need"*) exit 0 ;; esac
+          {
+            printf '%s\n\n' "$body"
+            cat <<EOF
+          ## Which file do I need?
+
+          | Your computer | Download |
+          |---|---|
+          | Windows | \`QA-Tool_${v}_windows-x64-setup.exe\` |
+          | Mac (Intel or Apple Silicon) | \`QA-Tool_${v}_macos-intel-and-apple-silicon.dmg\` |
+          | Linux, Intel / AMD | \`QA-Tool_${v}_linux-x86_64.deb\` |
+          | Linux, ARM | \`QA-Tool_${v}_linux-arm64.deb\` |
+
+          \`QA-Tool-Lite_*\` is the same app with fewer features (no library or Confluence installs, no Samsung remote, no Android Phone). Most people want \`QA-Tool_*\`.
+          EOF
+          } > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md

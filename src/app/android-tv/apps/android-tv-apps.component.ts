@@ -1,8 +1,10 @@
+import {scanAndAddAndroidTv} from '../wizard/scan-add';
 import {matches} from '../../shared/components/list-filter/list-filter.component';
 import {AppConfig} from '../../../environments/environment';
 import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {noop, Subscription} from 'rxjs';
+import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {AdbService, AdbPackageInfo} from '../../core/services/adb.service';
 import {AdbConnection, AdbStateService, deviceSerial, SavedDevice} from '../adb-state.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
@@ -10,7 +12,7 @@ import {ProgressDialogComponent} from '../../shared/components/progress-dialog/p
 import {extractMessage} from '../../core/utils/error.utils';
 import {environmentIcon} from '../../shared/app-environment-icons';
 import {brandIcon} from '../../shared/app-brand-icons';
-import {CollectLogsComponent} from '../logs/collect-logs.component';
+import {CollectLogsComponent} from '../../shared/components/collect-logs/collect-logs.component';
 import {ApkLibraryComponent, LibraryPick} from '../library/apk-library.component';
 import {InstallSource} from '../../shared/components/install-menu/install-menu.component';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
@@ -25,7 +27,6 @@ const REPLACE_REFUSED = /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSI
     styleUrls: ['./android-tv-apps.component.scss']
 })
 export class AndroidTvAppsComponent implements OnInit, OnDestroy {
-    readonly minimal = AppConfig.minimal;
     readonly installSources: InstallSource[] = [{id: 'file', label: 'From file', icon: 'bi-folder2-open'}, ...(AppConfig.minimal ? [] : [{id: 'library', label: 'From library', icon: 'bi-collection', hint: 'A version from the shared APK library — downgrades allowed'}])];
 
     packages: AdbPackageInfo[] | null = null;
@@ -39,8 +40,14 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     pickerDevices: PickerDevice[] = [];
     private sub?: Subscription;
     private iconPaths = new Map<string, string>();
+    /** An install is running — its dialog may have been closed with the X, so a second must not start. */
+    private installing = false;
 
-    constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal) {}
+    constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal,
+                private checks: ConnectionCheckService) {}
+
+    /** The error card's **Check connection**. */
+    readonly checkConnection = () => this.checks.androidTv(this.selected!);
 
     /** The whole-TV log collector: clears the log, streams it live and saves it when QA is done. */
     collectLogs(): void {
@@ -49,6 +56,39 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         ref.componentInstance.serial = this.serial;
         ref.componentInstance.deviceName = this.selected.name;
         ref.result.catch(noop);
+    }
+
+    async screenshot(): Promise<void> {
+        if (!this.serial || !this.selected) return;
+        const progress = ProgressDialogComponent.open(this.modalService);
+        (progress.componentInstance as ProgressDialogComponent).update('Taking a screenshot');
+        try {
+            const path = await this.adb.screenshot(this.serial, this.selected.name);
+            progress.close(true);
+            MessageDialogComponent.open(this.modalService, {title: 'Screenshot saved', message: path, positive: 'Close'});
+        } catch (e) {
+            progress.close(true);
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to take a screenshot', message: extractMessage(e, 'Failed to take a screenshot'), positive: 'Close',
+            });
+        }
+    }
+
+    /** Opens the "add a remote" screen on the TV, which starts searching for a new remote to pair. */
+    async pairRemote(): Promise<void> {
+        if (!this.serial) return;
+        try {
+            await this.adb.openRemotePairing(this.serial);
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Pair a remote',
+                message: 'The TV is now searching for a remote. Put the new remote in pairing mode and pick it on the TV screen.',
+                positive: 'Close',
+            });
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Could not open remote pairing', message: extractMessage(e, 'Could not open remote pairing'), positive: 'Close',
+            });
+        }
     }
 
     /** The icon to draw for an app, or `null` for the ATV placeholder. */
@@ -92,8 +132,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
             if (conn.status === 'connected') this.loadPackages();
         }));
 
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+        this.loadDevices();
     }
 
     ngOnDestroy(): void {
@@ -103,6 +142,24 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     get serial(): string | null {
         const dev = this.state.selected$.value;
         return dev ? deviceSerial(dev) : null;
+    }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+    }
+
+    /** The picker's Scan devices: find a TV on the network, add it, redraw the list and check its dot. */
+    async scanForTv(): Promise<void> {
+        if (!await scanAndAddAndroidTv(this.modalService, this.devices.map(d => d.ip))) return;
+        this.loadDevices();
+        void this.state.scan();
+    }
+
+    /** The picker's Reset: find the TVs adb holds, then redraw the list with what was saved. */
+    async reset(): Promise<void> {
+        await this.state.reset();
+        this.loadDevices();
     }
 
     /** A click on a row of the picker: open that TV. */
@@ -152,8 +209,18 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     async installApk(): Promise<void> {
         if (!this.serial) return;
         const path = await this.adb.openApkChooser();
-        if (!path) return;
-        const progress = ProgressDialogComponent.open(this.modalService);
+        if (path) await this.installApkFile(path);
+    }
+
+    /** An APK dropped on the page; `<app-package-drop>` has already checked it is one. */
+    onDrop(paths: string[]): void {
+        void this.installApkFile(paths[0]);
+    }
+
+    private async installApkFile(path: string): Promise<void> {
+        if (!this.serial || this.installing) return;
+        this.installing = true;
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const component = progress.componentInstance as ProgressDialogComponent;
         try {
             component.update('Installing on the TV', 50);
@@ -165,6 +232,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                 title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
             });
         } finally {
+            this.installing = false;
             progress.close(true);
         }
     }
@@ -182,14 +250,15 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         if (!serial) return;
         const picker = this.modalService.open(ApkLibraryComponent, {size: 'lg', centered: true, scrollable: true});
         const pick: LibraryPick | null = await picker.result.catch(() => null);
-        if (!pick) return;
+        if (!pick || this.installing) return;
         const label = pick.kind === 'store'
             ? `Store ${pick.version}`
             : pick.kind === 'firebase'
                 ? `Firebase ${pick.build.release.version} (${pick.build.release.build})`
                 : `${pick.build.label} ${pick.build.version}${/debug/i.test(pick.build.file) ? ' (debug)' : ''}`;
 
-        const progress = ProgressDialogComponent.open(this.modalService);
+        this.installing = true;
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const dialog = progress.componentInstance as ProgressDialogComponent;
         const TITLE = 'Installing on the TV';
         try {
@@ -225,24 +294,48 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                 title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
             });
         } finally {
+            this.installing = false;
             progress.close(true);
         }
     }
 
-    launchApp(pkg: AdbPackageInfo): void {
-        if (!this.serial) return;
-        this.adb.launch(this.serial, pkg.id).catch(e =>
+    /** Package ids being opened: the Launch button shows a spinner from the click until the TV has the app on screen. */
+    launching = new Set<string>();
+
+    async launchApp(pkg: AdbPackageInfo): Promise<void> {
+        const serial = this.serial;
+        if (!serial || this.launching.has(pkg.id)) return;
+        this.launching.add(pkg.id);
+        try {
+            await this.adb.launch(serial, pkg.id);
+            // shortcut: gives up after 15 s without an error (a slow app or a permission screen is not a failure)
+            for (let i = 0; i < 15 && !await this.adb.isForeground(serial, pkg.id).catch(() => true); i++) {
+                await new Promise(r => setTimeout(r, 1000));
+            }
+        } catch (e) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to launch', message: extractMessage(e, 'Failed to launch'), positive: 'Close',
-            }));
+            });
+        } finally {
+            this.launching.delete(pkg.id);
+        }
     }
 
-    killApp(pkg: AdbPackageInfo): void {
-        if (!this.serial) return;
-        this.adb.forceStop(this.serial, pkg.id).catch(e =>
+    /** Package ids being stopped: the Kill button shows a spinner while adb force-stops the app. */
+    killing = new Set<string>();
+
+    async killApp(pkg: AdbPackageInfo): Promise<void> {
+        if (!this.serial || this.killing.has(pkg.id)) return;
+        this.killing.add(pkg.id);
+        try {
+            await this.adb.forceStop(this.serial, pkg.id);
+        } catch (e) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to kill', message: extractMessage(e, 'Failed to kill app'), positive: 'Close',
-            }));
+            });
+        } finally {
+            this.killing.delete(pkg.id);
+        }
     }
 
     async removePackage(pkg: AdbPackageInfo): Promise<void> {
@@ -253,7 +346,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
             positive: 'Uninstall', positiveStyle: 'danger', negative: 'Cancel', autofocus: 'negative',
         });
         if (!await confirm.result.catch(() => false)) return;
-        const progress = ProgressDialogComponent.open(this.modalService);
+        this.removing.add(pkg.id);
         try {
             await this.adb.uninstall(this.serial, pkg.id);
             this.state.invalidatePackages(this.serial);
@@ -263,7 +356,10 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
                 title: 'Failed to uninstall', message: extractMessage(e, 'Failed to uninstall'), positive: 'Close',
             });
         } finally {
-            progress.close(true);
+            this.removing.delete(pkg.id);
         }
     }
+
+    /** Package ids being uninstalled: the Remove button shows a spinner instead of a blocking dialog. */
+    removing = new Set<string>();
 }

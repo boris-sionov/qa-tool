@@ -169,17 +169,7 @@ $border-color: rgba(91, 159, 245, 0.2);
     display: flex;
     align-items: center;
   }
-}
-
-.devices-btn,
-.settings-btn {
-  &:hover {
-    background: rgba(91, 159, 245, 0.2);
-    color: $primary-blue;
-  }
-}
-
-// Main Content Area
+}// Main Content Area
 .modern-main {
   flex: 1;
   overflow: auto;

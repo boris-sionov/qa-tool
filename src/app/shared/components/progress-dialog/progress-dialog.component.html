@@ -1,4 +1,9 @@
 <div class="progress-dialog">
+  @if (closable) {
+    <button type="button" class="progress-close" aria-label="Close" title="Close — the install keeps running" (click)="hide()">
+      <i class="bi bi-x-lg"></i>
+    </button>
+  }
   <div class="progress-icon">
     @if (hasFailed) {
       <div class="icon-failed">✕</div>

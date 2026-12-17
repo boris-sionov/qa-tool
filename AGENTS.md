@@ -36,6 +36,13 @@ Karma does not use Chrome — `scripts/karma-tauri-launcher.js` registers `Tauri
 `--browsers=Tauri` is not a launcher name and fails with "it is not registered". `autoWatch` is on and
 `singleRun` is false by default; add `--watch=false` for one-shot runs.
 
+**macOS `.dmg` locally: use `npm run build:dmg`**, not `npm run build`. The bundler's `bundle_dmg.sh`
+drives Finder with AppleScript to lay out the window; that step is flaky when the build is not run
+from a foreground GUI session (it died on 2026-12-11 with Tauri hiding the script's error, and left
+its `/Volumes/dmg.*` image mounted — `hdiutil detach` it before retrying). With `CI` set the bundler
+passes `--skip-jenkins`, which skips that step (the same as CI's builds); the `.dmg` is then the
+same minus the icon layout. The `.app` is built before the dmg step either way.
+
 **Build outputs** land in the *workspace* target dir at the repo root (`Cargo.toml` declares a
 workspace whose only member is `src-tauri`), **not** `src-tauri/target/`:
 - macOS: `target/release/bundle/dmg/QA Tool_<version>_aarch64.dmg`
@@ -102,7 +109,7 @@ the version of the last merge. `APP_VERSION` says so instead of passing for that
 (`v1.36.0`). There is **no update prompt**: `UpdateService` (`core/services/update.service.ts`) can
 fetch the latest release and compare semver, but nothing calls it — wiring it up is separate work.
 
-`APP_VERSION` is displayed in the platform-selector footer, the LG sidebar, and LG → More → Version.
+`APP_VERSION` is displayed in the platform-selector footer, and the LG sidebar.
 
 ### Update Notice
 
@@ -132,7 +139,7 @@ Lite**. Two switches, both set by that script and by CI:
 
 What Lite hides: Android TV *Install from library*, Samsung and LG *From Confluence*, the Samsung
 *Remote*, the VIDAA FreeTV preset picker, and **Android Phone** entirely (chips, home tile, route).
-LG lists developer apps only in every build, so no TV ever shows the SSAP pairing prompt. The Rust
+LG lists developer apps only in every build, so no TV ever shows a pairing prompt. The Rust
 commands stay compiled in; only the UI is gated.
 
 `release.yml` builds both variants for every target (`variant: full | minimal` in the matrix).
@@ -244,8 +251,8 @@ Angular UI
     └── LG WebOS (old arch, NOT in factory)
             ├── DeviceManager    ← SSH device store + key management
             ├── SessionManager   ← SSH connection pool (r2d2 + libssh-rs)
-            ├── RemoteCommandService / RemoteLunaService / RemoteShellService
-            └── Rust plugins: remote-command, remote-shell, remote-file, dev-mode, lg-remote
+            ├── RemoteCommandService / RemoteLunaService / RemoteFileService
+            └── Rust plugins: remote-command, remote-file, dev-mode
 ```
 
 `DeviceProviderFactory.get()` **throws** for `webos` — check `supports(platform)` first in any
@@ -257,12 +264,10 @@ code path that may see all three platforms.
 |-----------------|--------|--------|
 | `device-manager` | `plugins/device.rs` | LG device store |
 | `remote-command` | `plugins/cmd.rs` | LG SSH exec / Luna |
-| `remote-shell` | `plugins/shell.rs` | LG PTY shells |
 | `remote-file` | `plugins/file.rs` | LG SFTP |
 | `dev-mode` | `plugins/devmode.rs` | LG dev-mode token |
 | `local-file` | `plugins/local_file.rs` | Host filesystem |
 | `adb-manager` | `plugins/samsung_tizen.rs` | **Both** Android TV ADB *and* Tizen SDB |
-| `lg-remote` | `plugins/lg_remote.rs` | LG remote-control keys |
 | `vidaa` | `plugins/vidaa.rs` | VIDAA DevKit relay session |
 
 **Key insight:** `plugins/adb.rs`, `apk_library.rs` and `confluence.rs` are helper modules whose
@@ -348,6 +353,20 @@ nothing else. The button goes to a route (`[link]`, relative to the page; VIDAA'
 the connect form is) or tells the page to open its own add flow (`(add)`, on the Manage pages). Do not
 write a page-local "no device" block or vary the wording.
 
+### Drop To Install
+
+Dropping a package on the Apps page of Android TV, Android Phone, Samsung or LG installs it, through
+the same method as Install → From file. `<app-package-drop platform="…">` (`shared/components/package-drop/`)
+listens to Tauri's native drag-drop events — the only way the webview gets file paths, which is why
+`dragDropEnabled` is `true` in `tauri.conf.json` (it was `false` until 2026-12-10; nothing uses HTML5
+drag) — and checks the files while still hovering: green "Drop to install on <device>" or red with the
+reason, and a rejected drop does nothing. The rules are `shared/package-kinds.ts` (`checkDroppedFiles`,
+specced): Android TV `.apk`; phone `.apk` / `.xapk`, several at once; Samsung `.wgt` / `.tmg` / `.tpk`;
+LG `.ipk`; one file per drop except on the phone. By extension only, like the picker's filter. Ignored
+with no device open or a dialog up. A page's `onDrop(paths)` calls its install-by-path method, so a new
+platform needs the rule, the component in its template and that method. VIDAA has no files.
+**Not tried with a real drag yet** — it needs a person dragging in the running app.
+
 ### Spinners
 
 One component, `<app-spinner>` (`shared/components/spinner/`): the rounded square of the platform
@@ -356,7 +375,9 @@ button), `md` (cards, dialog headers), `lg`; `center` puts it in the middle of t
 the page and never blocking a click; `caption` adds the word under it without taking over the window
 (for the middle of a dialog); `tone="inherit"` takes the text colour, for buttons. **The word is
 always "Loading"** — there is no label input; what is loading is clear from where the spinner is.
-`<app-loading-card>` is `lg` + `center`. Do not add another spinner. Standalone components must
+`<app-loading-card>` is `lg` + `center`. The light makes one lap in 1.5 s and is **not** slowed by
+`prefers-reduced-motion`: it used to run at 6 s there, and Windows reports "reduce" whenever animation
+effects are off (remote desktop, power saver, some VMs), so on those PCs every spinner looked stuck. Do not add another spinner. Standalone components must
 import `SpinnerComponent`; modules get it through `SharedModule`.
 
 ### Route Structure
@@ -364,7 +385,7 @@ import `SpinnerComponent`; modules get it through `SharedModule`.
 ```
 /                   → PlatformSelectorModule  (lazy)
 /lg                 → LgComponent (eager) + lazy child modules:
-    apps / files / terminal / debug / info / devices  (+ nav-more, eager)
+    apps / info / devices
 /android-tv         → AndroidTvModule  (lazy)
 /tizen              → TizenModule      (lazy)
 /vidaa              → VidaaModule      (lazy)
@@ -380,9 +401,10 @@ Android TV, LG, Samsung, VIDAA and Android Phone share one shape:
 - header: `<app-list-header>` (`shared/components/app-list-header/`) — kicker, *Installed Apps*, the
   filter box (`<app-list-filter>` + `matches()`), the app count (`shown/total` while filtering) and
   Reload;
-- toolbar: one **Install** button (platform extras such as Mirror / Pull logs / Disconnect sit beside it);
-- row: **Inspect** (not Android) · **Launch** · **Kill** · **Remove**. VIDAA's Kill is its self-closing
-  page, as before. There is no stress test anywhere any more.
+- toolbar: one **Install** button (platform extras such as Mirror / Collect logs / Disconnect sit beside it);
+- row: **Inspect** (not Android) · **Launch** · **Logs** (Android TV and Android Phone) · **Kill** ·
+  **Remove**. VIDAA's Kill is its self-closing page, as before. There is no stress test anywhere any
+  more.
 
 The filter only narrows what is drawn (`shown` / `shownApps`); anything that works on the whole list,
 like Tizen's version fetch, still reads the full one. Platform order everywhere (chips and home
@@ -426,9 +448,9 @@ class MyService extends BackendClient {
 }
 ```
 
-For bidirectional streaming (PTY, log tails) use `EventChannel` (`src/app/core/event-channel.ts`).
-The Rust side opens a channel token; events flow via `token:rx` / `token:tx` / `token:closed` Tauri
-events. Used by `RemoteShellService` for WebOS PTY shells.
+For streaming from Rust (process output, the local file server) use `EventChannel`
+(`src/app/core/event-channel.ts`). The Rust side opens a channel token; events flow via `token:rx` /
+`token:tx` / `token:closed` Tauri events. Used by `RemoteCommandService` and `RemoteFileService`.
 
 ### Device State Persistence
 
@@ -456,8 +478,37 @@ TV's detail that Apps and Info wait on (they load only once it says `connected`;
 TV is showing its "Allow USB debugging?" prompt). `choose(device)` is a row click: pick it, or re-check it
 when it is already picked.
 
-`<app-device-list>` (`shared/components/device-list/`) is the card list used by the Manage pages (name,
-address, status badge, per-card Edit / Remove). Do not use it for picking. Editing a TV without changing its address only renames it: no `adb connect`, so a disconnected TV can be renamed (`renameOnly` in the wizard).
+**Manage pages (Samsung, Android TV, LG) are one layout**, built from two shared components; do not give a
+platform its own header or cards:
+- `<app-manage-header>` (`shared/components/manage-header/`): title, "N devices saved", one primary
+  **Add new device**, **Scan devices** beside it, and a **⋯ menu** (`[menu]` items `{key,label,icon,danger?,warn?,disabled?}`)
+  for the rest (Samsung Requirements and Disconnect all; Android and LG Disconnect all and Delete all). It only
+  emits `action` with a key; the page's `act(key)` does the work and `[busy]` says which key shows its spinner.
+- `<app-device-list>` (`shared/components/device-list/`): one compact row per saved device — status dot, name,
+  address. **A click on a row opens the device** (`openDevice`: select it, go to `/<platform>/apps`, as the Home
+  stage does). On hover a row shows Edit (the one `EditDeviceComponent` dialog), Disconnect and Delete; they never
+  open the device. There is no inline editing (tried on 2026-12-03 and dropped: Edit stays the regular dialog).
+  Without `[statuses]` the list probes each port (`ReachabilityService`), so the dot means
+  "the port answers"; Android TV passes adb's states. Do not use it for picking (that is `<app-device-picker>`).
+
+**Check connection** (`ConnectionCheckService`, `core/services/connection-check.service.ts`) answers "are we really
+connected to this TV?" with a verdict (`ok`, title, and why not), per platform, using each platform's own protocol rather
+than a port probe: LG runs `echo ok` over SSH (port check first, 10 s cap, key/passphrase refusals named), Samsung does
+the SDB CNXN handshake (`sdb.connect`; a refusal names the other programs that may hold the TV's one session), Android TV
+asks adb what it holds (`liveStates`) and never runs `adb connect`. It is on the Manage rows (hover, pulse icon, result in a
+dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the three Apps pages).
+A check from a Manage row also sets that row's status dot (`DeviceListComponent.mark`, verdict `status`: green, hollow, or amber
+for Allow); it stays until the list's `statuses` change (a new scan) or the device set changes.
+LG and Samsung must connect to find out, so a successful LG check leaves its SSH session in the pool.
+
+**Edit is one dialog for every platform**, `EditDeviceComponent` (`shared/components/edit-device/`), in the
+look of the add wizards: everything the device was saved with is filled in and changeable, and usually only the
+address changes. It needs no connection to save (a TV that is off can be re-addressed), checks the address is
+IPv4 and not another saved device's, and the state services' `replaceDevice(old, next)` swaps the entry in place,
+so a new address leaves no copy behind and a picked TV stays picked. Samsung adds a **Signing certificate**
+button that opens the certificate step; the certificate is otherwise left as it was. LG puts its own
+`DeviceEditorComponent` (name, address, passphrase) inside the same dialog, which still fetches the TV's key.
+Do not add another edit UI to a platform.
 
 ### Device Picker
 
@@ -476,6 +527,12 @@ selected or connected before QA clicks a row:
   same way. **Loading:** the picker shows a spinner instead of the list while the page is still finding
   out who is connected — `[loading]` (Android TV passes `state.scanning$`) or, without `statuses`, its
   own port probe — so rows never reorder under the cursor.
+  **Scan devices:** a page that listens to `(scan)` gets a button beside the search box that searches
+  the network for a new TV (the same `ScanDevicesComponent` as the Manage pages) and opens that
+  platform's add wizard with the address filled in; the page then redraws its list. Android TV, Samsung
+  and LG Apps and Info pages use it; phones and VIDAA do not. The scan-then-wizard step is one helper
+  per platform (`scanAndAddTizen`, `scanAndAddAndroidTv`, `scanAndAddLg`), shared with the Manage pages.
+  The empty state has no scan button (it is fixed to **Add new device**; Scan is one click further, on Manage).
   Android TV stamps `lastConnected` (in the saved device, `localStorage`) when adb holds a TV at scan
   time or a TV QA picked connects; `saveDevice` keeps it across an edit.
 - `<app-device-chip>` — starts the toolbar once a device is open: a **Devices** button (back to the
@@ -806,6 +863,43 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   `brand-icons/` and a pattern to `app-brand-icons.ts`. Nothing is written to the device — an installed APK's launcher banner is baked into
   the APK and cannot be changed over ADB, so this is our list only, not the TV's home screen.
 
+#### Pair Remote
+
+**Pair remote** (Apps toolbar, beside Screenshot) opens the TV's own "add a remote / accessory" screen,
+which starts the TV searching for a new Bluetooth remote — QA need not reach Settings with the old one.
+`adb_open_remote_pairing` tries `am start` on `com.android.tv.settings/.accessories.AddAccessoryActivity`,
+then the `ADD_ACCESSORY_SETTINGS` action, then `android.settings.BLUETOOTH_SETTINGS`; `am start` prints
+`Error…` / `unable to resolve Intent` and still exits 0 when a target is missing, so the output decides.
+**Not yet tried on a real TV** (the Mi Stick is the one to test on); the activity name is Android TV Settings'.
+It is not the device-picker's *Scan devices*, which searches the network for a TV to add.
+
+#### Screenshot, Delete All, Reset
+
+- **Screenshot** (Apps toolbar, beside Collect logs): `adb_screenshot` runs `screencap -p` into
+  `/data/local/tmp` on the TV, `adb pull`s it to Downloads (`<name>_screenshot_<time>.png`) and
+  deletes the temp file; a dialog shows the path. **Not `exec-out screencap -p`**: the shell
+  plugin's `output()` splits stdout on every CR/LF and rejoins it with `\n`, which corrupts binary
+  data — the PNG header gains a byte and Preview refuses the file. Protected video (DRM) is black.
+- **Delete All** (Manage page, only with saved TVs): confirms, disconnects every TV, then
+  `AdbStateService.removeAllDevices()` empties the list and clears the selection.
+- **Reset** (the device picker on Apps and Info; `<app-device-picker>`'s `refresh` output, the
+  button shows only when a page listens): `AdbStateService.reset()` saves the TVs adb holds over
+  the network that are not saved yet (`ip:port` serials in state `device` whose
+  `ro.build.characteristics` has `tv`, so a Wi-Fi phone stays out), then runs `scan()`. USB phones,
+  mDNS serials (`adb-…._adb-tls-connect._tcp`) and TVs waiting for Allow are not picked up.
+
+#### Disconnect All (Samsung Manage page)
+
+The **Disconnect All** button is `sdb disconnect` with no address, **without starting `sdb`**:
+`tizen_disconnect_all` talks to the sdb server already running on this computer (Tizen Studio's,
+Device Manager's or a leftover one, `127.0.0.1:26099`) — four hex digits of length, then
+`host:devices` (the TVs it holds) and `host:disconnect:` (empty address = all). That frees each TV's
+one SDB session. The dialog lists the TVs that were held. With no server listening it says so; it
+never starts one, so the "QA Tool starts no `sdb.exe`" rule still holds. Checked on 2026-12-02
+against the bundled `sdb` 4.2.36 server with no TV attached (`host:devices` answers `OKAY0000`,
+`host:disconnect:` answers `OKAY0000`); the list format with a TV connected is **not observed**, so
+the parser only takes the first word of each line.
+
 #### Info Page (Samsung)
 
 Same cards as Android TV (`tizen-info.component.*`, the stylesheet is Android's): Device Name, **Model**
@@ -1010,6 +1104,23 @@ commands with Android TV; what differs lives in `plugins/adb_phone.rs` (on `adb-
 | `brew_installed` | whether Homebrew is there (PATH, `/opt/homebrew/bin`, `/usr/local/bin`); without it the scrcpy popup starts with brew.sh's install command |
 | `scrcpy_open` | mirrors the screen in a scrcpy window; `false` when scrcpy is not installed, and the page then shows `ScrcpyHelpComponent` with the install command for the OS |
 
+**Live logs (Logs on each app row).** The same viewer Android TV uses, `LogViewerComponent`
+(`shared/components/log-viewer/`), opened at `/android-phone/logs` with route data `logsOnly: true`,
+which hides its **Network** tab. It takes `serial`, `pkg` and `name` from the URL's query params (the
+TV's Logs link passes its serial the same way), streams `adb_logcat_start` (`logcat -v threadtime`,
+only the lines of the app's pid) and has level, search, pause, clear and *Show tokens*.
+Why no Network tab: the TV debug build writes `HttpCurlLoggingInterceptor` request lines, the phone
+build does not. Checked on 2026-12-10 on a Samsung SM_S928B with `tv.freetv.mobile.android` 1.56.1 (a
+release React Native build): 0 such lines, even while an episode started playing; it logs the player
+config and tracking instead. **The UAT build (`.uat`) was not tested.** If a phone build ever prints
+the curl lines, drop `logsOnly` from the route. `maskLine` also hides session ids
+(`/sessions/<uuid>`, `sessionId=<uuid>`), which that player log carries. The Apps toolbar matches
+Android TV's (Mirror screen, **Collect logs**, Screenshot, Install; the old **Pull logs** button was
+removed there on 2026-12-10, the Manage page's per-phone Logs save button stays). **Collect logs** is Android TV's `CollectLogsComponent`
+(`shared/components/collect-logs/`, `kind = 'phone'` for the wording): it clears the phone's log,
+streams the whole device live (every app and the system, all lines kept in memory) and saves it to a
+file when QA clicks *I finished testing*.
+
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
 `device`. While a phone is `unauthorized`, `PhoneApprovalComponent` pops up — the same message as
@@ -1040,15 +1151,16 @@ Genymobile.scrcpy`, `sudo apt install scrcpy` — <https://scrcpy.org/>.
 - **Connection:** SSH port 22 / 9922, Ed25519 key auth
 - **App format:** IPK
 - **Architecture:** SSH connection pool (`conn_pool/`, `session_manager/`) via `libssh-rs`; Luna
-  service calls over SSH; PTY shells via `shell_manager/`
+  service calls over SSH
 - **Status:** Fully functional; planned migration to `DeviceProvider` interface
 
-#### Remote Pairing On webOS 26 (`403 … blacklisted certificate`)
-The remote control (`lg-remote`, SSAP on :3001) registers with the signed `com.lge.test` manifest
-every open-source LG remote uses. webOS 26 / firmware 43.x blacklists that certificate and answers
-`403 Pairing rejected: blacklisted certificate detected`. `connect_and_register` then pairs again
-with the unsigned manifest. Keys and launch work, but the TV withholds the `signed.permissions`, so
-SSAP `listApps` returns 401 and the apps page falls back to the developer list over SSH.
+#### Removed On 2026-12-06 (code cleanup)
+The LG **Files**, **Terminal**, **Debug** and **More** screens had no link left in the shell and are
+gone, with `RemoteShellService`, `RemoteLogService`, the `remote-shell` and `lg-remote` Rust plugins
+(SSAP remote control and its webOS 26 pairing workaround), the Homebrew repo browser
+(`AppsRepoService`, channel / details dialogs) and the xterm packages. The Homebrew Channel *install
+path* stays (`installByPath`, `getHbChannelConfig`, `hbchannel-remove`). Get any of it back from git
+history.
 
 #### Environment Icons After Install
 `AppManagerService.applyEnvironmentIcons()` runs as the last install step and overwrites the
@@ -1121,12 +1233,12 @@ Where the icon is applied differs per platform, because what each one lets us wr
 
 #### App List Icons (our list, not the TV)
 
-Every app list shows **every app the TV reports** — Samsung from `0 vd_applist` (under two dozen
-on a retail set), LG's Apps scope from `allPackages$`, Android TV from the launcher query. They
+Samsung and Android TV show **every app the TV reports** — Samsung from `0 vd_applist` (under two dozen
+on a retail set), Android TV from the launcher query. They
 used to keep only the brands `isKnownApp` matched, which silently hid whatever QA had just
 installed — `13+` among them. That whitelist is gone from `src/app/shared/known-apps.ts`, which
-now only supplies the FreeTV-first sort (`isPriorityApp`) and `appEnvironment`. LG's Developer
-scope is unchanged: it still lists sideloaded apps only.
+now only supplies the FreeTV-first sort (`isPriorityApp`) and `appEnvironment`. LG lists
+sideloaded (developer) apps only.
 
 The Tizen list draws bundled artwork per app — Disney, Netflix, yes+, HOT and the rest — because
 webOS's approach does not port: a retail Samsung TV refuses `sdb pull` from
@@ -1251,11 +1363,35 @@ sudo apt-get install -y build-essential pkg-config cmake perl file libssl-dev li
 - `.github/workflows/build-verify.yml` — build on push/PR to `main` across Linux, macOS, Windows
   x64 + Windows ARM64.
 - `.github/workflows/release.yml` — on published release (or manual dispatch), builds all targets
-  (Windows x64 + i686 + ARM64, Linux x86_64 + ARM64, macOS universal) with
-  `--features=vendored-openssl` and attaches bundles to the release.
-  Each installer is renamed `QA-Tool_<version>_<platform>` first (`windows-x64`, `windows-32bit`,
-  `windows-arm64`, `macos-intel-and-apple-silicon`, `linux-x86_64`, `linux-arm64`), since Tauri
-  names bundles by architecture alone.
+  (Windows x64, Linux x86_64 + ARM64, macOS universal) with `--features=vendored-openssl` and
+  attaches bundles to the release.
+  **One installer per OS, two variants (QA Tool, Lite) = 8 files** — it was 26 (changed 2026-12-06,
+  because nobody could tell which to download): Windows `-setup.exe` only (`--bundles nsis`; the
+  `.msi` does not run `installer-hooks.nsh`, so no VC++ runtime or firewall rules), Linux `.deb` only,
+  macOS `.dmg`. Dropped: Windows 32-bit and ARM64, `.msi`, `.rpm`, `.AppImage`. To bring one back, add
+  its target or format to the matrix / `--bundles` and to the `case` in "Name Installers By Platform".
+  A local `npm run build` still makes every format in `tauri.conf.json` (`targets: all`).
+  Each installer is renamed `QA-Tool_<version>_<platform>` first (`windows-x64`,
+  `macos-intel-and-apple-silicon`, `linux-x86_64`, `linux-arm64`), since Tauri names bundles by
+  architecture alone. The `notes` job then appends a "Which file do I need?" table to the release
+  notes (once; skipped if the notes already have it).
+- **Download page** — `site/index.html`, published at `https://boris-sionov.github.io/qa-tool/` by
+  `.github/workflows/pages.yml` (only `site/`, never `docs/`, which holds internal specs). Layout, as
+  Zed (Stable / Preview) and VS Code do it: a home view with two equal choices, **QA Tool** and
+  **QA Tool Lite**, each linking to `#full` / `#lite`; those views show four tiles (Windows, Mac,
+  Linux, Linux on ARM), the visitor's own highlighted. One file, hash routing, no build step.
+  It reads `api.github.com/.../releases?per_page=5` in the browser, so a new release needs **no
+  deploy**; the workflow runs only when `site/` changes. It finds each file by the name ending in
+  `PLATFORMS` (`_windows-x64-setup.exe`, `_macos-intel-and-apple-silicon.dmg`, `_linux-x86_64.deb`,
+  `_linux-arm64.deb`) and the variant's prefix (`QA-Tool_`, `QA-Tool-Lite_`): **rename a release file
+  or add a platform and `PLATFORMS` / `VARIANTS` must change too.** A release is published before its
+  installers are attached, so each tile uses the newest release that has the file and the page says
+  the newer one is still building. API failure or rate limit (60/h per IP) falls back to a link to
+  the releases page. `site/icon.png` and `site/logos/` are copies of `src-tauri/icons/128x128@2x.png`
+  and `src/assets/platform-logos/`; re-copy them if the artwork changes.
+  One-time setup (done 2026-12-06): Settings → Pages → Source = GitHub Actions
+  (`gh api -X POST repos/boris-sionov/qa-tool/pages -f build_type=workflow`). The Mac and Windows
+  "not signed" steps on the page go away only when the builds are signed.
 
 ---
 
@@ -1740,7 +1876,7 @@ All platform operations use `invoke('plugin:adb-manager|<command>', {...})`. The
 
 ### LG WebOS
 **Based on:** an open-source Tauri + Angular LG developer manager (Apache-2.0, see `LICENSE`)
-- We kept: SSH connection pooling, Luna service layer, device manager, SFTP, shell/PTY infrastructure
+- We kept: SSH connection pooling, Luna service layer, device manager, SFTP
 - We added: FreeTV/Smart TV branding, stress test, Inspect shortcut, custom dark theme, unified platform selector
 
 ### Samsung Tizen

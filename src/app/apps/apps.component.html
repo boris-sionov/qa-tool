@@ -12,9 +12,10 @@
   <div class="p-4 flex-fill overflow-auto apps-scroll">
     @if (!device) {
       <app-device-picker kicker="LG" [devices]="(deviceManager.pickerDevices$ | async) ?? []"
-                         (pick)="deviceManager.select($event)"></app-device-picker>
+                         (pick)="deviceManager.select($event)" (scan)="scanForTv()"></app-device-picker>
     } @else {
-      <app-installed #installedComponent [device]="device" [installed$]="packages$"></app-installed>
+      <app-installed [device]="device" [installed$]="packages$"></app-installed>
     }
   </div>
+  <app-package-drop platform="webos" [enabled]="!!device" [deviceName]="device?.name ?? ''" (files)="onDrop($event)"></app-package-drop>
 </div>

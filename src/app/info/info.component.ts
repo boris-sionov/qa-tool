@@ -1,25 +1,21 @@
-import {Component, Injector, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, OnDestroy, OnInit, Optional} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
-import {noop, Subscription} from 'rxjs';
-import {Device, RawPackageInfo} from '../types';
+import {firstValueFrom, noop, Subscription} from 'rxjs';
+import {Device} from '../types';
 import {
-    AppManagerService,
-    AppsRepoService,
     DeviceInfo,
     DeviceManagerService,
     DevModeService,
     DevModeStatus,
-    RepositoryItem,
     ScreenshotMethod,
 } from '../core/services';
 import {ProgressDialogComponent} from '../shared/components/progress-dialog/progress-dialog.component';
-import {RenewScriptComponent} from './renew-script/renew-script.component';
-import {HomebrewChannelConfiguration} from "../types/luna-apis";
 import {MessageDialogComponent} from "../shared/components/message-dialog/message-dialog.component";
 import {RemoteFileService} from "../core/services/remote-file.service";
 import {open as openPath} from "@tauri-apps/plugin-shell";
-import {APP_ID_HBCHANNEL} from "../shared/constants";
 import {fromPromise} from "rxjs/internal/observable/innerFrom";
+import {LgComponent} from "../lg/lg.component";
+import {scanAndAddLg} from "../lg/scan-add";
 
 @Component({
     selector: 'app-info',
@@ -30,10 +26,6 @@ export class InfoComponent implements OnInit, OnDestroy {
     device: Device | null = null;
     deviceInfo: DeviceInfo | null = null;
     devModeInfo: DevModeStatus | null = null;
-    homebrewAppInfo: RawPackageInfo | null = null;
-    homebrewAppConfig: Partial<HomebrewChannelConfiguration> | null = null;
-    homebrewRepoManifest?: RepositoryItem;
-    homebrewRepoHasUpdate: boolean = false;
     infoError: any;
     loading = false;
     copySuccess = false;
@@ -58,10 +50,15 @@ export class InfoComponent implements OnInit, OnDestroy {
         private modalService: NgbModal,
         public deviceManager: DeviceManagerService,
         private files: RemoteFileService,
-        private appManager: AppManagerService,
-        private appsRepo: AppsRepoService,
-        private devMode: DevModeService
+        private devMode: DevModeService,
+        @Optional() @Inject(LgComponent) private lg: LgComponent | null,
     ) {
+    }
+
+    /** The picker's Scan devices: find an LG on the network and open the add wizard for it. */
+    async scanForTv(): Promise<void> {
+        const saved = (await firstValueFrom(this.deviceManager.devices$)) ?? [];
+        await scanAndAddLg(this.modalService, this.lg, saved.map(d => d.host));
     }
 
     ngOnInit(): void {
@@ -69,8 +66,6 @@ export class InfoComponent implements OnInit, OnDestroy {
             this.device = selected;
             this.deviceInfo = null;
             this.devModeInfo = null;
-            this.homebrewAppInfo = null;
-            this.homebrewAppConfig = null;
             this.loadInfo();
         });
     }
@@ -106,19 +101,6 @@ export class InfoComponent implements OnInit, OnDestroy {
         await this.loadDevModeInfo(device);
     }
 
-    renewScript(): void {
-        this.modalService.open(RenewScriptComponent, {
-            size: 'lg',
-            scrollable: true,
-            injector: Injector.create({
-                providers: [
-                    {provide: 'device', useValue: this.device},
-                    {provide: 'devMode', useValue: this.devModeInfo},
-                ]
-            })
-        });
-    }
-
     async takeScreenshot(method: ScreenshotMethod = 'DISPLAY'): Promise<void> {
         // TODO: unify root check
         const device = this.device;
@@ -151,32 +133,4 @@ export class InfoComponent implements OnInit, OnDestroy {
             this.devModeInfo = null;
         }
     }
-
-    private async loadHomebrewInfo(device: Device): Promise<void> {
-        this.homebrewAppInfo = await this.appManager.info(device, APP_ID_HBCHANNEL);
-        this.homebrewRepoManifest = await this.appsRepo.showApp(APP_ID_HBCHANNEL);
-        this.homebrewAppConfig = await this.deviceManager.getHbChannelConfig(device).catch(() => null);
-        if (this.homebrewRepoManifest && this.homebrewAppInfo) {
-            this.homebrewRepoHasUpdate = this.homebrewRepoManifest.manifest?.hasUpdate(this.homebrewAppInfo.version) === true;
-        }
-    }
-
-    async installHbChannel(): Promise<void> {
-        const device = this.device;
-        if (!device) return;
-        const item = this.homebrewRepoManifest;
-        if (!item) return;
-        const progress = ProgressDialogComponent.open(this.modalService);
-        const component = progress.componentInstance as ProgressDialogComponent;
-        try {
-            await this.appManager.installByManifest(device, item.manifest!,
-                (progress, statusText) => component.update(statusText, progress));
-        } catch (e) {
-            // Ignore
-        } finally {
-            progress.close(true);
-        }
-        await this.loadHomebrewInfo(device);
-    }
-
 }

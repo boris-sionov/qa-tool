@@ -10,5 +10,4 @@ permissions = [
   "allow-vidaa-uninstall",
   "allow-vidaa-devtools-start",
   "allow-vidaa-devtools-targets",
-  "allow-vidaa-devtools-stop",
 ]

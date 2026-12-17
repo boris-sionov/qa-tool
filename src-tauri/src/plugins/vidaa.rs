@@ -27,6 +27,7 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::error::Error;
+use super::confluence::encode as urlencode;
 
 const VERIFY_URL: &str = "https://t71feyeud8.execute-api.us-east-1.amazonaws.com/verifyConnectionCode";
 const SOCKET_URL: &str = "wss://0007z5zfh1.execute-api.us-east-1.amazonaws.com/pc";
@@ -394,17 +395,6 @@ async fn vidaa_connect(
     Ok(result)
 }
 
-/// Percent-encodes everything outside the URL-safe set, as `encodeURIComponent` does.
-fn urlencode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 #[tauri::command]
 async fn vidaa_disconnect(state: State<'_, VidaaState>) -> Result<(), Error> {
     state.session.lock().await.take();
@@ -482,7 +472,6 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             vidaa_uninstall,
             super::vidaa_devtools::vidaa_devtools_start,
             super::vidaa_devtools::vidaa_devtools_targets,
-            super::vidaa_devtools::vidaa_devtools_stop,
         ])
         .setup(|app, _api| {
             app.manage(VidaaState::default());

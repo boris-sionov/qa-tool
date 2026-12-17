@@ -1,5 +1,3 @@
-extern crate core;
-
 #[cfg(any(target_family = "windows", target_os = "android"))]
 use std::env;
 use std::path::PathBuf;
@@ -8,10 +6,9 @@ use crate::app_dirs::{GetAppSshKeyDir, GetConfDir, GetSshDir, SetConfDir, SetSsh
 use crate::device_manager::DeviceManager;
 use crate::error::Error;
 use crate::session_manager::SessionManager;
-use crate::shell_manager::ShellManager;
 use crate::spawn_manager::SpawnManager;
 use ssh_key::PrivateKey;
-use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
+use tauri::{AppHandle, Manager, RunEvent, Runtime};
 
 mod app_dirs;
 mod byte_string;
@@ -22,16 +19,13 @@ mod event_channel;
 mod plugins;
 mod remote_files;
 mod session_manager;
-mod shell_manager;
 mod spawn_manager;
 #[cfg(test)]
 mod tests;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default();
-    builder = optional_setup(builder);
-    let result = builder
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
@@ -41,17 +35,14 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(plugins::device::plugin("device-manager"))
         .plugin(plugins::cmd::plugin("remote-command"))
-        .plugin(plugins::shell::plugin("remote-shell"))
         .plugin(plugins::file::plugin("remote-file"))
         .plugin(plugins::devmode::plugin("dev-mode"))
         .plugin(plugins::local_file::plugin("local-file"))
         .plugin(plugins::samsung_tizen::plugin("adb-manager"))
-        .plugin(plugins::lg_remote::plugin("lg-remote"))
         .plugin(plugins::vidaa::plugin("vidaa"))
         .manage(DeviceManager::default())
         .manage(SessionManager::default())
         .manage(SpawnManager::default())
-        .manage(ShellManager::default())
         .register_asynchronous_uri_scheme_protocol(
             plugins::file::URI_SCHEME,
             plugins::file::protocol,
@@ -67,7 +58,6 @@ pub fn run() {
                     if let Some(ssh_dir) = app.get_ssh_dir() {
                         app.state::<DeviceManager>().set_ssh_dir(ssh_dir.clone());
                         app.state::<SessionManager>().set_ssh_dir(ssh_dir.clone());
-                        app.state::<ShellManager>().set_ssh_dir(ssh_dir.clone());
                     }
                     if let Some(conf_dir) = app.get_conf_dir() {
                         let init_marker = conf_dir.join(".initialized");
@@ -90,47 +80,8 @@ pub fn run() {
     }
 }
 
-#[cfg(feature = "desktop")]
-fn handle_error(e: &tauri::Error) {
-    use native_dialog::{MessageDialog, MessageType};
-    fn error_message(err: &tauri::Error) -> String {
-        #[cfg(windows)]
-        if let tauri::Error::Runtime(ref e) = *err {
-            if format!("{:?}", e).starts_with("CreateWebview(") {
-                return format!("Unexpected error occurred: {:?}\nThis may be due to broken installation of WebView2 Runtime. You may need to reinstall WebView2 Runtime as administrator.", e);
-            }
-        }
-        format!("Unexpected error occurred: {:?}", err)
-    }
-    let msg = error_message(e);
-    MessageDialog::new()
-        .set_type(MessageType::Error)
-        .set_title("QA Tool")
-        .set_text(&msg)
-        .show_alert()
-        .expect("Unexpected error occurred while processing unexpected error :(");
-}
-
-#[cfg(not(feature = "desktop"))]
 fn handle_error(e: &tauri::Error) {
     log::error!("Unexpected error occurred: {:?}", e);
-}
-
-#[must_use]
-fn optional_setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
-    #[cfg(feature = "tauri-plugin-single-instance")]
-    {
-        builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(wnd) = app.get_webview_window("main") {
-                wnd.unminimize().unwrap_or(());
-                wnd.set_focus().unwrap_or(());
-            }
-        }))
-    }
-    #[cfg(not(feature = "tauri-plugin-single-instance"))]
-    {
-        builder
-    }
 }
 
 impl<R: Runtime> GetSshDir for AppHandle<R> {

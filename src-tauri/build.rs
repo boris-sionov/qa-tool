@@ -13,9 +13,6 @@ fn main() {
                     "remove",
                     "novacom_getkey",
                     "localkey_verify",
-                    "privkey_read",
-                    "check_connection",
-                    "app_ssh_key_path",
                     "app_ssh_pubkey",
                     "ssh_key_dir",
                     "disconnect",
@@ -26,26 +23,17 @@ fn main() {
                 InlinedPlugin::new().commands(&["exec", "spawn"]),
             )
             .plugin(
-                "remote-shell",
-                InlinedPlugin::new()
-                    .commands(&["open", "close", "write", "resize", "screen", "list"]),
-            )
-            .plugin(
                 "remote-file",
                 InlinedPlugin::new()
                     .commands(&["ls", "read", "write", "get", "put", "get_temp", "serve"]),
             )
             .plugin(
                 "dev-mode",
-                InlinedPlugin::new().commands(&["status", "token"]),
+                InlinedPlugin::new().commands(&["status"]),
             )
             .plugin(
                 "local-file",
                 InlinedPlugin::new().commands(&["checksum", "remove", "copy", "temp_path"]),
-            )
-            .plugin(
-                "lg-remote",
-                InlinedPlugin::new().commands(&["press_button", "list_apps"]),
             )
             .plugin(
                 "vidaa",
@@ -59,7 +47,6 @@ fn main() {
                     "vidaa_uninstall",
                     "vidaa_devtools_start",
                     "vidaa_devtools_targets",
-                    "vidaa_devtools_stop",
                 ]),
             )
             .plugin(
@@ -72,7 +59,10 @@ fn main() {
                     "adb_get_prop",
                     "adb_launch",
                     "adb_force_stop",
+                    "adb_is_foreground",
                     "adb_uninstall",
+                    "adb_screenshot",
+                    "adb_open_remote_pairing",
                     "adb_install",
                     "adb_list_usb_devices",
                     "adb_list_packages_matching",
@@ -105,7 +95,8 @@ fn main() {
                     "firebase_releases",
                     "firebase_fetch",
                     "tizen_connect",
-                    "tizen_get_prop",
+                    "tizen_disconnect",
+                    "tizen_disconnect_all",
                     "tizen_install",
                     "tizen_uninstall",
                     "tizen_list_apps",
@@ -113,10 +104,7 @@ fn main() {
                     "tizen_launch",
                     "tizen_kill",
                     "tizen_debug",
-                    "tizen_get_duid",
                     "tizen_read_wgt_info",
-                    "tizen_shell",
-                    "tizen_daemon_command",
                     "tizen_get_app_version",
                     "tizen_install_signed",
                     "tizen_detect_studio",

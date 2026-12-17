@@ -23,142 +23,7 @@ $panel-strong: rgba(18, 30, 55, 0.88);
   .btn:disabled {
     cursor: not-allowed !important;
   }
-}
-
-// Device Dropdown Button
-.device-dropdown-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  height: 42px;
-  min-width: 220px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, rgba(91, 159, 245, 0.12) 0%, rgba(91, 159, 245, 0.08) 100%);
-  border: 1.5px solid $border-color;
-  color: #FFFFFF;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  font-family: 'Segoe UI', 'San Francisco', -apple-system, sans-serif;
-
-  i.bi {
-    font-size: 16px;
-    color: $primary-blue;
-    flex-shrink: 0;
-  }
-
-  .device-name {
-    flex: 1;
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .chevron {
-    font-size: 14px;
-    transition: transform 0.25s ease;
-  }
-
-  &:hover {
-    background: linear-gradient(135deg, rgba(91, 159, 245, 0.2) 0%, rgba(91, 159, 245, 0.14) 100%);
-    border-color: rgba(91, 159, 245, 0.5);
-  }
-
-  &:focus,
-  &:focus-visible {
-    outline: none;
-    border-color: $primary-blue;
-    box-shadow: 0 0 0 3px rgba(91, 159, 245, 0.15);
-  }
-
-  // When dropdown is open
-  &[aria-expanded="true"] {
-    border-color: $primary-blue;
-    background: linear-gradient(135deg, rgba(91, 159, 245, 0.2) 0%, rgba(91, 159, 245, 0.14) 100%);
-
-    .chevron {
-      transform: rotate(180deg);
-    }
-  }
-
-  // Remove bootstrap dropdown caret
-  &::after {
-    display: none !important;
-  }
-}
-
-// Dropdown Menu
-.device-dropdown-menu {
-  background: linear-gradient(180deg, #1a2744 0%, #0F172B 100%) !important;
-  border: 1px solid rgba(91, 159, 245, 0.3) !important;
-  border-radius: 12px !important;
-  padding: 6px !important;
-  margin-top: 6px !important;
-  min-width: 220px !important;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 4px 8px rgba(91, 159, 245, 0.1) !important;
-  backdrop-filter: blur(12px);
-  z-index: 1050 !important;
-}
-
-.device-dropdown-empty {
-  display: block;
-  padding: 10px 12px;
-  color: $text-secondary;
-  font-size: 13px;
-  text-align: center;
-  font-style: italic;
-}
-
-.device-dropdown-item {
-  display: flex !important;
-  align-items: center !important;
-  gap: 8px !important;
-  padding: 10px 12px !important;
-  border-radius: 8px !important;
-  background: transparent !important;
-  color: #FFFFFF !important;
-  font-size: 13px !important;
-  font-weight: 500 !important;
-  border: none !important;
-  width: 100% !important;
-  text-align: left !important;
-  cursor: pointer !important;
-  transition: all 0.2s ease !important;
-
-  .check-icon {
-    font-size: 16px;
-    color: $primary-blue;
-    flex-shrink: 0;
-
-    &.invisible {
-      visibility: hidden;
-    }
-  }
-
-  span {
-    flex: 1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  &:hover,
-  &:focus {
-    background: rgba(91, 159, 245, 0.18) !important;
-    color: #FFFFFF !important;
-    outline: none !important;
-  }
-
-  &.active {
-    background: rgba(91, 159, 245, 0.25) !important;
-    color: $primary-blue !important;
-  }
-}
-
-// Manager Toolbar
+}// Manager Toolbar
 .manager-toolbar {
   background: rgba(15, 23, 43, 0.6) !important;
   backdrop-filter: blur(10px);
@@ -183,30 +48,7 @@ $panel-strong: rgba(18, 30, 55, 0.88);
     margin: 0 !important;
     padding: 0 !important;
   }
-}
-
-.device-selector-container {
-  flex: 0 1 auto;
-  position: relative;
-  z-index: 50;
-  min-width: 200px;
-  overflow: visible;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: flex-start;
-
-  .device-selector-wrapper {
-    min-width: 200px;
-    max-width: 250px;
-    position: relative;
-    z-index: 101;
-    display: flex;
-    align-items: center;
-    height: 42px;
-  }
-}
-
-.install-btn-container {
+}.install-btn-container {
   flex: 0 1 auto;
   position: relative;
   z-index: 1;
@@ -223,14 +65,7 @@ $panel-strong: rgba(18, 30, 55, 0.88);
     align-items: center;
     justify-content: center;
   }
-}
-
-.device-selector {
-  position: relative;
-  z-index: 101;
-}
-
-.install-btn {
+}.install-btn {
   white-space: nowrap;
   flex-shrink: 0;
   position: relative;
@@ -242,70 +77,6 @@ $panel-strong: rgba(18, 30, 55, 0.88);
   flex-direction: column;
   gap: 14px;
 }
-
-.apps-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 4px 2px 2px;
-}
-
-.apps-heading {
-  min-width: 0;
-
-  h2 {
-    margin: 0;
-    color: #FFFFFF;
-    font-size: 20px;
-    font-weight: 700;
-    line-height: 1.2;
-  }
-}
-
-.apps-kicker {
-  margin-bottom: 3px;
-  color: $primary-blue;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-transform: uppercase;
-}
-
-.apps-tools {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.apps-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid $border-color;
-  border-radius: 8px;
-  color: #EAF2FF;
-  background: rgba(91, 159, 245, 0.1);
-  font-size: 13px;
-  font-weight: 700;
-
-  i {
-    color: $primary-blue;
-    font-size: 15px;
-  }
-}
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -339,35 +110,4 @@ $panel-strong: rgba(18, 30, 55, 0.88);
     margin: 0;
     font-size: 13px;
   }
-}
-
-@media (max-width: 980px) {
-
-
-
-}
-
-@media (max-width: 680px) {
-  .apps-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .apps-tools {
-    align-self: stretch;
-  }
-
-  .apps-count {
-    flex: 1;
-    justify-content: center;
-  }
-
-
-
-
-}
-
-@media (max-width: 680px) {
-  // The full-width rule above is for the row actions; the reload button stays square.
-
 }

@@ -1,11 +1,9 @@
 @use 'bootstrap' as bs;
 @use 'bootstrap-icons';
-@use '@xterm/xterm';
 
 @import './styles/no-select';
 @import './styles/app-item';
 @import './styles/overflow';
-@import './styles/terminal';
 @import './styles/shared';
 @import './styles/app-list';
 @import './styles/buttons';

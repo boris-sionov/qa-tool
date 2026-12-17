@@ -1,12 +1,3 @@
-import {Device} from "./device";
-
-
-export declare interface CrashReportEntry {
-  device: Device;
-  path: string;
-}
-
-
 export declare interface DevicePrivateKey {
   data: string;
   privatePEM?: string;
@@ -38,10 +29,4 @@ export declare interface PackageInfo extends RawPackageInfo {
   source?: PackageSource;
   /** `false` for the system stubs the TV's own launcher hides — most of /usr/palm/applications. */
   visible?: boolean;
-}
-
-export declare interface StorageInfo {
-  total: number;
-  used: number;
-  available: number;
 }

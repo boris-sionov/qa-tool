@@ -4,12 +4,14 @@ import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {Subscription} from 'rxjs';
 import {open as openUrl} from '@tauri-apps/plugin-shell';
+import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {SdbAppInfo, SdbService, WgtIcon} from '../../core/services/sdb.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {ProgressDialogComponent} from '../../shared/components/progress-dialog/progress-dialog.component';
 import {tizenSerial, TizenDevice, TizenStateService} from '../tizen-state.service';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
 import {TizenWizardComponent} from '../wizard/tizen-wizard.component';
+import {scanAndAddTizen} from '../wizard/scan-add';
 import {TizenRemoteDialogComponent} from '../remote-dialog/tizen-remote-dialog.component';
 import {isPriorityApp} from '../../shared/known-apps';
 import {tizenEnvironmentIcon} from '../../shared/app-environment-icons';
@@ -61,17 +63,30 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         return !!this.serial && !this.certProfile && !this.certBannerDismissed;
     }
 
-    constructor(private sdb: SdbService, public state: TizenStateService, private modalService: NgbModal) {}
+    constructor(private sdb: SdbService, public state: TizenStateService, private modalService: NgbModal,
+                private checks: ConnectionCheckService) {}
+
+    /** The error card's **Check connection**. */
+    readonly checkConnection = () => this.checks.tizen(this.selected!);
 
     ngOnInit(): void {
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: tizenSerial(d), name: d.name, address: d.ip, port: d.port}));
+        this.loadDevices();
         this.sub = this.state.selected$.subscribe(dev => {
             this.selected = dev;
             this.apps = null;
             this.appsError = undefined;
             if (dev) this.loadApps();
         });
+    }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: tizenSerial(d), name: d.name, address: d.ip, port: d.port}));
+    }
+
+    /** The picker's Scan devices: find a TV on the network, add it, redraw the list. */
+    async scanForTv(): Promise<void> {
+        if (await scanAndAddTizen(this.modalService, this.devices.map(d => d.ip))) this.loadDevices();
     }
 
     ngOnDestroy(): void {
@@ -254,6 +269,11 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         if (path) await this.installWgtFile(path);
     }
 
+    /** A package dropped on the page; `<app-package-drop>` has already checked it is a WGT / TPK. */
+    onDrop(paths: string[]): void {
+        void this.installWgtFile(paths[0]);
+    }
+
     /** The newest UAT / PREPROD build from Confluence, through the same signed install. */
     async installFromConfluence(): Promise<void> {
         if (!this.serial || this.installing) return;
@@ -268,11 +288,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         // Ensure cert profile is configured
         let certProfile = this.state.getCertProfile();
         if (!certProfile) {
-            const ref = this.modalService.open(TizenWizardComponent, {
-                size: 'lg', centered: true, scrollable: true,
-            });
-            (ref.componentInstance as TizenWizardComponent).startStep = 3;
-            await ref.result.catch(() => {});
+            await this.configureCert();
             certProfile = this.state.getCertProfile();
             if (!certProfile) return; // user skipped
         }
@@ -296,7 +312,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         const icon = await this.environmentIconFor(path);
 
         // One bar, one title: the stages (certificate, connect, sign, send) are not QA's concern.
-        const progress = ProgressDialogComponent.open(this.modalService);
+        const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const dialog = progress.componentInstance as ProgressDialogComponent;
         const TITLE = 'Installing on the TV';
         dialog.update(TITLE, 0);
@@ -340,15 +356,24 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         }
     }
 
-launchApp(app: SdbAppInfo): void {
-        if (!this.serial) return;
-        this.sdb.launch(this.serial, app.runtimeId || app.id)
-            .catch(e => MessageDialogComponent.open(this.modalService, {
+    /** App id being launched: its Launch button shows a spinner while the TV accepts the command. */
+    launching: string | null = null;
+
+    async launchApp(app: SdbAppInfo): Promise<void> {
+        if (!this.serial || this.launching) return;
+        this.launching = app.id;
+        try {
+            await this.sdb.launch(this.serial, app.runtimeId || app.id);
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to launch app',
                 message: (e as Error).message,
                 error: e as Error,
                 positive: 'Close',
-            }));
+            });
+        } finally {
+            this.launching = null;
+        }
     }
 
     async killApp(app: SdbAppInfo): Promise<void> {
@@ -371,14 +396,6 @@ launchApp(app: SdbAppInfo): void {
         } finally {
             this.killing = null;
         }
-    }
-
-    canInspect(_app: SdbAppInfo): boolean {
-        return true;
-    }
-
-    isStoreApp(app: SdbAppInfo): boolean {
-        return !this.canInspect(app);
     }
 
     async uninstallApp(app: SdbAppInfo): Promise<void> {

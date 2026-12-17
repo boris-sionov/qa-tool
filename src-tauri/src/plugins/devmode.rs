@@ -28,17 +28,6 @@ struct DevModeSession {
 }
 
 #[tauri::command]
-async fn token<R: Runtime>(app: AppHandle<R>, device: Device) -> Result<String, Error> {
-    if device.username != "prisoner" {
-        return Err(Error::Unsupported);
-    }
-    if let Some(token) = valid_token(app, device).await? {
-        return Ok(token);
-    }
-    Err(Error::Unsupported)
-}
-
-#[tauri::command]
 async fn status<R: Runtime>(app: AppHandle<R>, device: Device) -> Result<DevModeStatus, Error> {
     let Some(token) = valid_token(app, device).await? else {
         return Ok(DevModeStatus {
@@ -114,6 +103,6 @@ async fn valid_token<R: Runtime>(
 /// Initializes the plugin.
 pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
     Builder::new(name)
-        .invoke_handler(tauri::generate_handler![status, token])
+        .invoke_handler(tauri::generate_handler![status])
         .build()
 }

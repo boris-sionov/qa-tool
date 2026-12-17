@@ -1,12 +1,10 @@
 import {Injectable, NgZone} from "@angular/core";
-import {BehaviorSubject, from, Observable, Subject} from "rxjs";
+import {BehaviorSubject, Observable} from "rxjs";
 import {map} from "rxjs/operators";
-import {CrashReportEntry, Device, DeviceLike, FileItem, FileSession, NewDevice, StorageInfo} from '../../types';
-import {BackendClient, IOError} from "./backend-client";
-import {FileSessionImpl} from "./file.session";
+import {Device, DeviceLike, NewDevice} from '../../types';
+import {BackendClient} from "./backend-client";
 import {HomebrewChannelConfiguration, OsInfo, SystemInfo} from "../../types/luna-apis";
 import {LunaResponseError, RemoteLunaService} from "./remote-luna.service";
-import {RemoteCommandService} from "./remote-command.service";
 import {RemoteFileService} from "./remote-file.service";
 import * as path from "@tauri-apps/api/path";
 import {PickerDevice} from "../../shared/components/device-picker/picker-device";
@@ -29,7 +27,7 @@ export class DeviceManagerService extends BackendClient {
     private devicesSubject: BehaviorSubject<Device[] | null>;
     private selectedSubject: BehaviorSubject<Device | null>;
 
-    constructor(zone: NgZone, private cmd: RemoteCommandService, private file: RemoteFileService,
+    constructor(zone: NgZone, private file: RemoteFileService,
                 private luna: RemoteLunaService) {
         super(zone, 'device-manager');
         this.devicesSubject = new BehaviorSubject<Device[] | null>(null);
@@ -78,45 +76,12 @@ export class DeviceManagerService extends BackendClient {
         return result;
     }
 
-    async readPrivKey(device: Device): Promise<string> {
-        return await this.invoke('privkey_read', {device});
-    }
-
     async novacomGetKey(address: string, passphrase?: string): Promise<string> {
         return await this.invoke('novacom_getkey', {address, passphrase});
     }
 
     async verifyLocalPrivateKey(path: string, passphrase?: string): Promise<PrivateKeyInfo> {
         return await this.invoke('localkey_verify', {path, passphrase});
-    }
-
-    async checkConnection(host: string): Promise<DeviceCheckConnection> {
-        return await this.invoke('check_connection', {host});
-    }
-
-    async listCrashReports(device: Device): Promise<CrashReport[]> {
-        const dirs = [
-            '/tmp/faultmanager/crash/',
-            '/tmp/var/log/reports/librdx/',
-        ];
-        let currentDir: string | null = null;
-        let files: FileItem[] | null = null;
-        for (const dir of dirs) {
-            try {
-                files = await this.file.ls(device, dir);
-                currentDir = dir;
-                break;
-            } catch (e) {
-                if (e instanceof IOError && e.code === 'NotFound') {
-                    continue;
-                }
-                throw e;
-            }
-        }
-        if (!files || !currentDir) {
-            return [];
-        }
-        return files.map(l => CrashReport.obtain(this.file, device, currentDir!, l))
     }
 
     async extendDevMode(device: Device): Promise<any> {
@@ -128,10 +93,6 @@ export class DeviceManagerService extends BackendClient {
     }
 
     private deviceInfoCache = new Map<string, DeviceInfo>();
-
-    invalidateDeviceInfo(deviceName: string): void {
-        this.deviceInfoCache.delete(deviceName);
-    }
 
     async getDeviceInfo(device: DeviceLike): Promise<DeviceInfo> {
         const cached = this.deviceInfoCache.get(device.name);
@@ -161,20 +122,6 @@ export class DeviceManagerService extends BackendClient {
         return info;
     }
 
-    async getStorageInfo(device: DeviceLike, mountPoint?: string): Promise<StorageInfo | null> {
-        if (!mountPoint) {
-            mountPoint = '/media/developer';
-        }
-        return await this.cmd.exec(device, `df ${mountPoint}`, 'utf-8').then((output) => {
-            const lines = output.trim().split('\n');
-            if (lines.length < 2) {
-                return null;
-            }
-            const segs = lines[1].split(/\s+/);
-            return {total: parseInt(segs[1]), used: parseInt(segs[2]), available: parseInt(segs[3])};
-        })
-    }
-
     async takeScreenshot(device: DeviceLike, method: ScreenshotMethod = 'DISPLAY'): Promise<string> {
         // See app-manager.service.ts: /tmp is not readable/writable by `prisoner`
         // on newer webOS builds, so keep captures in the developer home.
@@ -198,10 +145,6 @@ export class DeviceManagerService extends BackendClient {
         return await this.luna.call(device, 'luna://org.webosbrew.hbchannel.service/getConfiguration', {});
     }
 
-    async getAppSshKeyPath(): Promise<string> {
-        return await this.invoke<string>('app_ssh_key_path');
-    }
-
     async getAppSshPubKey(): Promise<string> {
         return await this.invoke<string>('app_ssh_pubkey');
     }
@@ -217,72 +160,10 @@ export class DeviceManagerService extends BackendClient {
         return path.join(await this.getSshKeyDir(), basename);
     }
 
-    fileSession(device: Device): FileSession {
-        return new FileSessionImpl(this.cmd, this.file, device);
-    }
-
     private onDevicesUpdated(devices: Device[]) {
         this.devicesSubject.next(devices);
         this.selectedSubject.next(keepSelection(devices, this.selectedSubject.value));
     }
-}
-
-export class CrashReport implements CrashReportEntry {
-
-    constructor(public device: Device, public dir: string, public file: FileItem, public title: string,
-                public summary: string, public saveName: string, public content: Observable<string>) {
-    }
-
-    get path(): string {
-        return `${this.dir}/${this.file.filename}`;
-    }
-
-    static obtain(fs: RemoteFileService, device: Device, dir: string, info: FileItem) {
-        const {title, summary, saveName} = CrashReport.parseTitle(info.filename);
-        const path = `${dir}/${info.filename}`;
-        const content = from(fs.read(device, path, 'gzip', 'utf-8')
-            .then(s => s.trim()));
-        return new CrashReport(device, dir, info, title, summary, saveName, content);
-    }
-
-    private static parseTitle(filename: string): { title: string, summary: string; saveName: string; } {
-        const name = filename.replace(/[\x00-\x1f]/g, '/').replace(/.gz$/, '');
-        let appDirIdx = -1, appDirPrefix = '';
-        for (const prefix of ['/usr/palm/applications/', '/var/palm/jail/']) {
-            appDirIdx = name.indexOf(prefix);
-            if (appDirIdx >= 0) {
-                appDirPrefix = prefix;
-                break;
-            }
-        }
-        let processName = '', processId = '', summary = '', saveName = name.replace(/\//g, '_');
-        let match = name.match(/.*____(.+)\.(\d+)\..+$/);
-        if (match) {
-            const startIdx = name.indexOf('/'), endIdx = name.lastIndexOf('____');
-            processName = match[1];
-            processId = match[2];
-            summary = name.substring(startIdx, endIdx);
-            saveName = summary.replace(/\//g, '_');
-        }
-        if (appDirIdx < 0) {
-            if (processName && processId && summary) {
-                return {title: `${processName} (${processId})`, summary, saveName};
-            }
-            return {title: 'Unknown crash', summary: name, saveName}
-        }
-        const substr = name.substring(appDirIdx + appDirPrefix.length);
-        const firstSlash = substr.indexOf('/'), lastSlash = substr.lastIndexOf('/');
-        const appId = substr.substring(0, firstSlash > 0 ? firstSlash : undefined);
-        if (lastSlash > 0) {
-            const lastUnderscoreIdx = substr.lastIndexOf('____');
-            if (lastUnderscoreIdx > 0) {
-                summary = substr.substring(lastSlash + 1, lastUnderscoreIdx);
-            }
-        }
-        const title = processId ? `${appId} (${processId})` : appId;
-        return {title, summary, saveName};
-    }
-
 }
 
 export interface DeviceInfo {
@@ -291,12 +172,6 @@ export interface DeviceInfo {
     otaId?: string;
     firmwareVersion: string;
     socName?: string;
-}
-
-export declare interface DeviceCheckConnection {
-    keyServer: boolean;
-    ssh22?: string;
-    ssh9922?: string;
 }
 
 export declare interface PrivateKeyInfo {

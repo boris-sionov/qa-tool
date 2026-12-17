@@ -181,7 +181,7 @@ fn release_rows(storage: &str, page_id: &str) -> Vec<Release> {
                 let href = unescape(&c[1]);
                 let url = if href.starts_with('/') { format!("{BASE}{href}") } else { href };
                 let name = url.rsplit('/').next().unwrap_or_default().split('?').next().unwrap_or_default();
-                let name = percent_decode(name);
+                let name = super::apk_library::percent_decode(name);
                 if !files.iter().any(|f| f.name == name) {
                     files.push(ReleaseFile { name, url });
                 }
@@ -208,31 +208,13 @@ fn unescape(s: &str) -> String {
     s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
 }
 
-fn encode(s: &str) -> String {
+pub(super) fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect()
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
-                out.push(b);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]

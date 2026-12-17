@@ -1,5 +1,7 @@
 import {Component, OnDestroy, OnInit} from '@angular/core';
+import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {Subscription} from 'rxjs';
+import {scanAndAddAndroidTv} from '../wizard/scan-add';
 import {AdbService} from '../../core/services/adb.service';
 import {AdbStateService, deviceSerial, SavedDevice} from '../adb-state.service';
 import {extractMessage} from '../../core/utils/error.utils';
@@ -30,11 +32,10 @@ export class AndroidTvInfoComponent implements OnInit, OnDestroy {
     copySuccess = false;
     private sub?: Subscription;
 
-    constructor(private adb: AdbService, public state: AdbStateService) {}
+    constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal) {}
 
     ngOnInit(): void {
-        this.devices = this.state.getSavedDevices();
-        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+        this.loadDevices();
         this.sub = this.state.connection$.subscribe(conn => {
             this.device = conn.device;
             this.info = [];
@@ -46,6 +47,24 @@ export class AndroidTvInfoComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void { this.sub?.unsubscribe(); }
+
+    private loadDevices(): void {
+        this.devices = this.state.getSavedDevices();
+        this.pickerDevices = this.devices.map(d => ({key: deviceSerial(d), name: d.name, address: d.ip, lastConnected: d.lastConnected}));
+    }
+
+    /** The picker's Scan devices: find a TV on the network, add it, redraw the list and check its dot. */
+    async scanForTv(): Promise<void> {
+        if (!await scanAndAddAndroidTv(this.modalService, this.devices.map(d => d.ip))) return;
+        this.loadDevices();
+        void this.state.scan();
+    }
+
+    /** The picker's Reset: find the TVs adb holds, then redraw the list with what was saved. */
+    async reset(): Promise<void> {
+        await this.state.reset();
+        this.loadDevices();
+    }
 
     /** A click on a row of the picker: open that TV. */
     pick(key: string): void {

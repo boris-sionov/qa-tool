@@ -1,5 +1,5 @@
 use crate::app_dirs::{GetAppSshKeyDir, GetSshDir};
-use crate::device_manager::{Device, DeviceCheckConnection, DeviceManager, PrivateKeyInfo};
+use crate::device_manager::{Device, DeviceManager, PrivateKeyInfo};
 use crate::error::Error;
 use crate::session_manager::SessionManager;
 use std::io::Read;
@@ -70,27 +70,6 @@ where
 }
 
 #[tauri::command]
-async fn privkey_read<R: Runtime>(app: AppHandle<R>, device: Device) -> Result<String, Error> {
-    Ok(device
-        .private_key
-        .ok_or_else(|| Error::bad_config())?
-        .content(app.get_ssh_dir().as_deref())?)
-}
-
-#[tauri::command]
-async fn check_connection(
-    manager: State<'_, DeviceManager>,
-    host: String,
-) -> Result<DeviceCheckConnection, Error> {
-    manager.check_connection(&host).await
-}
-
-#[tauri::command]
-async fn app_ssh_key_path<R: Runtime>(app: AppHandle<R>) -> Result<String, Error> {
-    Ok(app.ensure_app_ssh_key_path()?.to_string_lossy().to_string())
-}
-
-#[tauri::command]
 async fn app_ssh_pubkey<R: Runtime>(app: AppHandle<R>) -> Result<String, Error> {
     Ok(app.get_app_ssh_pubkey()?)
 }
@@ -116,9 +95,6 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             remove,
             novacom_getkey,
             localkey_verify,
-            privkey_read,
-            check_connection,
-            app_ssh_key_path,
             app_ssh_pubkey,
             ssh_key_dir,
             disconnect,

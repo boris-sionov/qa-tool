@@ -1,0 +1,35 @@
+<header class="head">
+  <div class="titles">
+    <h1>{{ title }}</h1>
+    <p>{{ subtitle }}</p>
+  </div>
+  <div class="tools">
+    <button type="button" class="add-btn" [disabled]="!!busy" (click)="action.emit('add')">
+      @if (busy === 'add') { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-plus-lg"></i> }
+      <span>Add new device</span>
+    </button>
+    <button type="button" class="scan-btn" [disabled]="!!busy" (click)="action.emit('scan')">
+      @if (busy === 'scan') { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-wifi"></i> }
+      <span>Scan devices</span>
+    </button>
+    <div class="menu-wrap">
+      <button type="button" class="more-btn" [class.warn]="menuWarn" title="More" aria-label="More actions" [disabled]="!!busy"
+              (click)="open = !open">
+        <i class="bi bi-three-dots"></i>
+      </button>
+      @if (open) {
+        <div class="menu" role="menu">
+          @for (item of menu; track item.key) {
+            <button type="button" role="menuitem" class="menu-item" [class.danger]="item.danger" [class.warn]="item.warn"
+                    [disabled]="item.disabled || !!busy" [title]="item.title ?? ''" (click)="choose(item.key)">
+              <i class="bi" [class]="item.icon"></i><span>{{ item.label }}</span>
+            </button>
+          }
+        </div>
+      }
+      @if (busy && busy !== 'add' && busy !== 'scan' && !busy.includes(':')) {
+        <span class="running"><app-spinner size="sm" tone="inherit"></app-spinner></span>
+      }
+    </div>
+  </div>
+</header>

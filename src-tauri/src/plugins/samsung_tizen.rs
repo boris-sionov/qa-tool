@@ -2,15 +2,12 @@
 // Samsung SDB (port 26101) uses the same protocol as ADB but without RSA auth.
 // We implement just enough to open a shell service and read the response.
 
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, plugin::{Builder, TauriPlugin}, Runtime};
 use super::no_window::NoWindow;
-extern crate native_tls;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -325,11 +322,9 @@ fn pick_cert_profile(
 /// (`TIZEN_SDK_DATA_PATH`), else `tizen-studio-data` beside the install, else the one under $HOME.
 pub(super) fn cert_profiles_path(tizen_studio_path: &str) -> String {
     let studio = std::path::Path::new(tizen_studio_path);
-    let from_sdk_info = std::fs::read_to_string(studio.join("sdk.info")).ok().and_then(|info| {
-        info.lines()
-            .find_map(|l| l.trim().strip_prefix("TIZEN_SDK_DATA_PATH=").map(|v| v.trim().to_owned()))
-            .filter(|v| !v.is_empty())
-    });
+    let from_sdk_info = std::fs::read_to_string(studio.join("sdk.info"))
+        .ok()
+        .and_then(|info| super::tizen_prereq::sdk_value(&info, "TIZEN_SDK_DATA_PATH"));
     if let Some(data) = from_sdk_info {
         let candidate = std::path::Path::new(&data).join("profile").join("profiles.xml");
         if candidate.exists() {
@@ -410,24 +405,6 @@ fn sdb_connect(addr: &str) -> Result<TcpStream, Error> {
     sdb_connect_with_limit(addr).map(|(stream, _)| stream)
 }
 
-/// Like `sdb_connect`, and also returns the largest packet the TV says it accepts (the `maxdata`
-/// of its CNXN answer — 262,044 bytes on the TV checked on 2026-12-01).
-fn sdb_connect_with_limit(addr: &str) -> Result<(TcpStream, u32), Error> {
-    sdb_connect_full(addr).map(|(stream, max, _)| (stream, max))
-}
-
-/// The TV's CNXN answer carries a banner of `key=value;` capabilities (`profile_name`,
-/// `platform_version`, `sdbd_version`, …). Returns the pairs it holds.
-fn parse_banner(banner: &str) -> std::collections::HashMap<String, String> {
-    let body = banner.split_once("::").map(|(_, rest)| rest).unwrap_or(banner);
-    body.trim_matches('\0')
-        .split(';')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('\0').to_owned()))
-        .filter(|(k, _)| !k.is_empty())
-        .collect()
-}
-
 /// `key:value` lines of the TV's `capability:` service — what `sdb capability` prints
 /// (`platform_version:10.0`, `profile_name:tv`, `sdbd_version:2.2.31`, …).
 fn parse_capabilities(text: &str) -> std::collections::HashMap<String, String> {
@@ -467,7 +444,9 @@ fn sdb_capabilities(addr: &str) -> Result<std::collections::HashMap<String, Stri
     Ok(parse_capabilities(&String::from_utf8_lossy(&text)))
 }
 
-fn sdb_connect_full(addr: &str) -> Result<(TcpStream, u32, String), Error> {
+/// Like `sdb_connect`, and also returns the largest packet the TV says it accepts (the `maxdata`
+/// of its CNXN answer — 262,044 bytes on the TV checked on 2026-12-01).
+fn sdb_connect_with_limit(addr: &str) -> Result<(TcpStream, u32), Error> {
     let addr: SocketAddr = addr.parse()
         .map_err(|e| Error::new(format!("Invalid Samsung TV address: {e}")))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
@@ -481,13 +460,13 @@ fn sdb_connect_full(addr: &str) -> Result<(TcpStream, u32, String), Error> {
         .map_err(|e| Error::new(format!("Failed to send CNXN: {e}")))?;
 
     // Expect CNXN back
-    let (cmd, _, peer_max, banner) = adb_read_msg(&mut stream)
+    let (cmd, _, peer_max, _) = adb_read_msg(&mut stream)
         .map_err(|e| Error::new(format!("Failed to read CNXN response: {e}")))?;
     if cmd != CMD_CNXN {
         return Err(Error::new(format!("Expected CNXN, got 0x{cmd:08X}")));
     }
 
-    Ok((stream, peer_max, String::from_utf8_lossy(&banner).into_owned()))
+    Ok((stream, peer_max))
 }
 
 /// Run a shell command on the TV and return all output.
@@ -521,15 +500,11 @@ fn tizen_run_shell(serial: &str, command: &str) -> Result<String, Error> {
                 adb_write_msg(&mut stream, CMD_OKAY, local_id, remote_id, &[])
                     .map_err(|e| Error::new(format!("OKAY ack failed: {e}")))?;
             }
-            CMD_CLSE | _ => break,
+            _ => break,
         }
     }
 
     Ok(String::from_utf8_lossy(&output).into_owned())
-}
-
-fn tizen_run_daemon_command(serial: &str, command: &str) -> Result<String, Error> {
-    tizen_run_shell(serial, command)
 }
 
 /// The biggest sync `DATA` chunk ADB's sync protocol allows.
@@ -614,8 +589,6 @@ fn push_file(
     progress: &mut dyn FnMut(u64, u64),
     chunk_override: Option<usize>,
 ) -> Result<(), Error> {
-    use std::io::Read as _;
-
     let addr = sdb_serial(serial);
     let (mut stream, peer_max) = sdb_connect_with_limit(&addr)?;
     // Never above what the TV said it takes; a TV that names nothing sensible gets the old 4 KB.
@@ -750,9 +723,6 @@ fn parse_tizen_app_list(output: &str) -> Vec<TizenAppInfo> {
 
     let mut apps = Vec::new();
     for block in &blocks {
-        if block.trim() == "\n" || block.trim().is_empty() {
-            continue;
-        }
         let mut kv: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for line in block.lines() {
             if let Some(eq) = line.find('=') {
@@ -822,7 +792,6 @@ fn extract_tizen_app_id(file_path: &str) -> Result<String, Error> {
 
     for manifest_name in &["config.xml", "tizen-manifest.xml"] {
         if let Ok(mut entry) = archive.by_name(manifest_name) {
-            use std::io::Read;
             let mut contents = String::new();
             entry
                 .read_to_string(&mut contents)
@@ -849,32 +818,60 @@ pub(crate) async fn tizen_connect(serial: String) -> Result<String, Error> {
     Ok(format!("Connected to {addr}"))
 }
 
-#[tauri::command]
-pub(crate) async fn tizen_shell(serial: String, command: String) -> Result<String, Error> {
-    tizen_run_shell(&serial, &command)
+/// What `tizen_disconnect_all` found: whether an sdb server was running, and the TVs it held.
+#[derive(serde::Serialize)]
+pub(crate) struct DisconnectAll {
+    running: bool,
+    devices: Vec<String>,
 }
 
+/// `sdb disconnect` with no argument, without starting `sdb`: asks the sdb server already running on
+/// this computer (Tizen Studio's, Device Manager's or a leftover one, on port 26099) to drop every
+/// TV it holds, which frees each TV's one SDB session. The answer lists the TVs it held first.
+/// `running: false` means no server was running, so nothing held a TV. QA Tool never starts a
+/// server, since it starts no `sdb.exe` at all (see "Smart App Control" in AGENTS.md).
 #[tauri::command]
-pub(crate) async fn tizen_get_prop(serial: String, prop: String) -> Result<String, Error> {
-    let ini = tizen_run_shell(&serial, "0 cat /etc/info.ini").unwrap_or_default();
-    let key = match prop.as_str() {
-        "ro.product.model" | "model" => "model_name",
-        "ro.product.manufacturer" | "manufacturer" => "manufacturer",
-        "ro.build.version.release" | "version" => "sw_version",
-        other => other,
+pub(crate) async fn tizen_disconnect_all() -> Result<DisconnectAll, Error> {
+    disconnect_all_at(SocketAddr::from(([127, 0, 0, 1], 26099)))
+}
+
+/// `sdb disconnect <serial>` through the sdb server already running (none is started): frees that one
+/// TV's SDB session. A refusal or no server means the TV was not held, so it is free either way.
+#[tauri::command]
+pub(crate) async fn tizen_disconnect(serial: String) -> Result<(), Error> {
+    let _ = server_request(SocketAddr::from(([127, 0, 0, 1], 26099)), &format!("host:disconnect:{serial}"));
+    Ok(())
+}
+
+fn disconnect_all_at(server: SocketAddr) -> Result<DisconnectAll, Error> {
+    let Some(list) = server_request(server, "host:devices")? else {
+        return Ok(DisconnectAll { running: false, devices: vec![] });
     };
-    for line in ini.lines() {
-        let line = line.trim();
-        if let Some(val) = line.strip_prefix(&format!("{key}=")) {
-            return Ok(val.trim().to_owned());
-        }
-        let lower = line.to_lowercase();
-        let key_lower = key.to_lowercase();
-        if lower.starts_with(&format!("{key_lower}=")) {
-            return Ok(line[key.len() + 1..].trim().to_owned());
-        }
+    // One TV per line, its serial (`ip:26101`) first.
+    let devices = list.lines().filter_map(|l| l.split_whitespace().next()).map(str::to_owned).collect();
+    server_request(server, "host:disconnect:")?; // an empty address means all
+    Ok(DisconnectAll { running: true, devices })
+}
+
+/// One request to the sdb server: four hex digits of length, then the text. It answers `OKAY` or
+/// `FAIL`, four hex digits of length and a body. `None` when nothing listens on `server`.
+fn server_request(server: SocketAddr, request: &str) -> Result<Option<String>, Error> {
+    let Ok(mut stream) = TcpStream::connect_timeout(&server, Duration::from_secs(1)) else {
+        return Ok(None);
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.write_all(format!("{:04x}{request}", request.len()).as_bytes())?;
+    let mut head = [0u8; 8];
+    stream.read_exact(&mut head)?;
+    let len = usize::from_str_radix(&String::from_utf8_lossy(&head[4..]), 16).unwrap_or(0);
+    let mut body = vec![0u8; len];
+    stream.read_exact(&mut body)?;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    if &head[..4] == b"OKAY" {
+        Ok(Some(body))
+    } else {
+        Err(Error::new(format!("The sdb server refused `{request}`: {body}")))
     }
-    Ok(String::new())
 }
 
 #[tauri::command]
@@ -890,7 +887,7 @@ pub(crate) async fn tizen_get_device_info(serial: String) -> Result<serde_json::
     // does not have, so it stays only as a last resort.)
     let ip = sdb_serial(&serial).split(':').next().unwrap_or_default().to_owned();
     let (banner, duid, ini) = {
-        let s = serial.clone();
+        let s = serial;
         tokio::task::spawn_blocking(move || {
             let banner = sdb_capabilities(&sdb_serial(&s)).unwrap_or_default();
             // The TV serves one session at a time: let it release the handshake's before the next.
@@ -980,17 +977,6 @@ mod device_info_tests {
         assert_eq!(caps.get("secure_protocol").map(String::as_str), Some("enabled"));
         assert_eq!(caps.get("sdk_toolpath").map(String::as_str), Some("/home/owner/share/tmp/sdk_tools"));
         assert!(parse_capabilities("").is_empty());
-    }
-
-    #[test]
-    fn banner_pairs_are_read_from_the_cnxn_answer() {
-        let banner = "device::profile_name=tv;vendor_name=Samsung;platform_version=6.5;sdbd_version=4.2.25;\0";
-        let caps = parse_banner(banner);
-        assert_eq!(caps.get("profile_name").map(String::as_str), Some("tv"));
-        assert_eq!(caps.get("platform_version").map(String::as_str), Some("6.5"));
-        assert_eq!(caps.get("sdbd_version").map(String::as_str), Some("4.2.25"));
-        assert!(parse_banner("").is_empty());
-        assert!(parse_banner("device::").is_empty());
     }
 
     #[test]
@@ -1285,11 +1271,6 @@ fn read_duid(serial: &str) -> Result<String, Error> {
 }
 
 #[tauri::command]
-pub(crate) async fn tizen_get_duid(serial: String) -> Result<String, Error> {
-    read_duid(&serial)
-}
-
-#[tauri::command]
 pub(crate) async fn tizen_get_app_version(serial: String, app_id: String) -> Result<String, Error> {
     let out = tizen_run_shell(&serial, &format!("0 pkginfo --pkg {app_id}"))?;
     regex::Regex::new(r"(?mi)^Version:\s*(.+)")
@@ -1298,11 +1279,6 @@ pub(crate) async fn tizen_get_app_version(serial: String, app_id: String) -> Res
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_owned())
         .ok_or_else(|| Error::new(format!("Could not parse version from: {out}")))
-}
-
-#[tauri::command]
-pub(crate) async fn tizen_daemon_command(serial: String, command: String) -> Result<String, Error> {
-    tizen_run_daemon_command(&serial, &command)
 }
 
 
@@ -1434,23 +1410,18 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
 
     let sign_result = tokio::task::spawn_blocking({
         let wp = work_str.clone();
-        let profile = cert_profile.clone();
-        let studio = tizen_studio_path.clone();
+        let profile = cert_profile;
+        let studio = tizen_studio_path;
         move || sign_wgt(&wp, &profile, &studio)
     }).await.map_err(|e| Error::new(format!("sign task: {e}")));
 
-    let sign_ok = match sign_result {
-        Err(ref e) => {
+    match sign_result {
+        Err(ref e) | Ok(Err(ref e)) => {
             let _ = std::fs::remove_file(&work_path);
             return Err(Error::new(e.to_string()));
         }
-        Ok(Err(ref e)) => {
-            let _ = std::fs::remove_file(&work_path);
-            return Err(Error::new(e.to_string()));
-        }
-        Ok(Ok(v)) => v,
-    };
-    drop(sign_ok);
+        Ok(Ok(())) => {}
+    }
 
     // Step 6 — Install on the TV, without sdb.exe: what `tizen install` does for a TV, done here.
     emit!("installing", &eta(PREPARE_SECS), at(PREPARE_SECS));
@@ -1824,7 +1795,7 @@ pub(crate) async fn tizen_detect_studio(home_dir: String) -> Result<TizenStudioI
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_default()
     } else {
-        home_dir.clone()
+        home_dir
     };
 
     for path in &studio_candidates(&home) {
@@ -2030,21 +2001,6 @@ pub(crate) async fn tizen_open_device_manager<R: Runtime>(app: AppHandle<R>, stu
 
 // ── Samsung SmartTV Remote Control (WebSocket, port 8002 wss) ────────────────
 
-fn b64_encode(input: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as usize;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as usize;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as usize;
-        out.push(T[b0 >> 2] as char);
-        out.push(T[((b0 & 3) << 4) | (b1 >> 4)] as char);
-        out.push(if chunk.len() > 1 { T[((b1 & 0xf) << 2) | (b2 >> 6)] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[b2 & 0x3f] as char } else { '=' });
-    }
-    out
-}
-
 #[derive(serde::Deserialize)]
 struct TizenPressKeyArgs {
     ip: String,
@@ -2066,7 +2022,7 @@ async fn tizen_press_key(args: TizenPressKeyArgs) -> Result<TizenPressKeyResult,
     use tokio_tungstenite::{connect_async_tls_with_config, Connector};
 
     // Name must be a URL query param, NOT in a JSON body. Token too, when available.
-    let name_b64 = b64_encode(b"SmartTVQATool");
+    let name_b64 = BASE64.encode(b"SmartTVQATool");
     let url = match args.token.as_deref().filter(|t| !t.is_empty()) {
         Some(token) => format!(
             "wss://{}:8002/api/v2/channels/samsung.remote.control?name={}&token={}",
@@ -2100,7 +2056,7 @@ async fn tizen_press_key(args: TizenPressKeyArgs) -> Result<TizenPressKeyResult,
     // No connect message to send — the URL query params carry everything.
     // Wait for ms.channel.connect (sent immediately with valid token, or after user approves pairing).
     let mut got_unauthorized = false;
-    let mut new_token: Option<String> = None;
+    let new_token: Option<String>;
     loop {
         let msg = timeout(std::time::Duration::from_secs(60), ws.next())
             .await
@@ -2173,8 +2129,8 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
     Builder::new(name)
         .invoke_handler(tauri::generate_handler![
             tizen_connect,
-            tizen_shell,
-            tizen_get_prop,
+            tizen_disconnect,
+            tizen_disconnect_all,
             tizen_get_device_info,
             tizen_list_apps,
             tizen_install,
@@ -2182,10 +2138,8 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             tizen_launch,
             tizen_kill,
             tizen_debug,
-            tizen_get_duid,
             tizen_read_wgt_info,
             tizen_get_app_version,
-            tizen_daemon_command,
             tizen_detect_studio,
             tizen_install_signed,
             tizen_press_key,
@@ -2200,7 +2154,10 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb::adb_get_prop,
             super::adb::adb_launch,
             super::adb::adb_force_stop,
+            super::adb::adb_is_foreground,
             super::adb::adb_uninstall,
+            super::adb::adb_screenshot,
+            super::adb::adb_open_remote_pairing,
             super::adb::adb_install,
             super::adb_phone::adb_list_usb_devices,
             super::adb_phone::adb_list_packages_matching,
@@ -2527,6 +2484,52 @@ mod wgt_tests {
 /// `not allowed by ACL` — swallowed by a best-effort `catch`, which made a working feature look
 /// like a broken one for two releases. These tests compare the three lists so the next omission
 /// fails the build instead.
+#[cfg(test)]
+mod disconnect_all_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A server that answers each request with the next of `replies`; returns its address and the requests it got.
+    fn fake_server(replies: Vec<&'static str>) -> (SocketAddr, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            replies.into_iter().map(|reply| {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut len = [0u8; 4];
+                conn.read_exact(&mut len).unwrap();
+                let mut request = vec![0u8; usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap()];
+                conn.read_exact(&mut request).unwrap();
+                conn.write_all(reply.as_bytes()).unwrap();
+                String::from_utf8(request).unwrap()
+            }).collect()
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn lists_the_tvs_then_disconnects_all() {
+        let (addr, server) = fake_server(vec!["OKAY0036192.168.50.180:26101\tdevice\tTV\n10.0.0.5:26101\toffline\n", "OKAY0000"]);
+        let done = disconnect_all_at(addr).unwrap();
+        assert!(done.running);
+        assert_eq!(done.devices, ["192.168.50.180:26101", "10.0.0.5:26101"]);
+        assert_eq!(server.join().unwrap(), ["host:devices", "host:disconnect:"]);
+    }
+
+    #[test]
+    fn no_server_means_nothing_was_connected() {
+        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap(); // closed again at once
+        let done = disconnect_all_at(addr).unwrap();
+        assert!(!done.running && done.devices.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_is_an_error() {
+        let (addr, _server) = fake_server(vec!["FAIL0004nope"]);
+        assert!(disconnect_all_at(addr).is_err());
+    }
+}
+
 #[cfg(test)]
 mod acl_tests {
     /// Command names inside this plugin's `generate_handler![...]`.

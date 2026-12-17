@@ -2,15 +2,11 @@ import {APP_INITIALIZER, ErrorHandler, NgModule} from '@angular/core';
 import {FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {BrowserModule} from '@angular/platform-browser';
 import {BrowserAnimationsModule} from '@angular/platform-browser/animations';
-import {ConnHintComponent} from './add-device/conn-hint/conn-hint.component';
 import {KeyserverHintComponent} from './add-device/keyserver-hint/keyserver-hint.component';
 import {AppRoutingModule} from './app-routing.module';
 import {AppComponent} from './app.component';
-import {CoreModule} from './core/core.module';
 import {LgComponent} from './lg/lg.component';
-import {RenewScriptComponent} from './info/renew-script/renew-script.component';
 import {SharedModule} from './shared/shared.module';
-import {UpdateDetailsComponent} from './update-details/update-details.component';
 import {
     NgbAccordionModule,
     NgbDropdown,
@@ -35,9 +31,6 @@ import {PlatformRailComponent} from './shared/components/platform-rail/platform-
         AppComponent,
         LgComponent,
         KeyserverHintComponent,
-        ConnHintComponent,
-        RenewScriptComponent,
-        UpdateDetailsComponent,
         RemoveDeviceComponent,
         EnvironmentMarkerComponent,
     ],
@@ -46,7 +39,6 @@ import {PlatformRailComponent} from './shared/components/platform-rail/platform-
         BrowserModule,
         BrowserAnimationsModule,
         FormsModule,
-        CoreModule,
         SharedModule,
         ReactiveFormsModule,
         AppRoutingModule,

@@ -22,18 +22,6 @@ pub struct AdbPackageInfo {
     pub version_name: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct TizenAppInfo {
-    pub id: String,
-    pub name: String,
-    #[serde(rename = "versionName")]
-    pub version_name: String,
-    #[serde(rename = "runtimeId")]
-    pub runtime_id: Option<String>,
-    #[serde(rename = "tizenId")]
-    pub tizen_id: Option<String>,
-}
-
 // ---------------------------------------------------------------------------
 // App name / sort helpers (Android TV)
 // ---------------------------------------------------------------------------
@@ -267,14 +255,88 @@ pub(crate) async fn adb_launch<R: Runtime>(app: AppHandle<R>, serial: String, pa
     if matches!(&out, Ok(o) if o.contains("Events injected: 1")) {
         return Ok(());
     }
-    run_adb(&app, &["-s", &serial, "shell", "am", "start", "-a", "android.intent.action.MAIN", "-p", &package_id]).await?;
-    Ok(())
+    // `monkey` only looks for a LAUNCHER activity. A TV-only app such as Yes+ declares just
+    // LEANBACK_LAUNCHER, so monkey aborts ("No activities found to run"), and `am start -a MAIN -p`
+    // cannot resolve it either — yet it prints the error and exits 0, so the click looked like
+    // success while nothing opened. Resolve the activity the launcher shows and start it by name.
+    for category in ["android.intent.category.LEANBACK_LAUNCHER", "android.intent.category.LAUNCHER"] {
+        let Ok(resolved) = run_adb(
+            &app,
+            &["-s", &serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+              "-a", "android.intent.action.MAIN", "-c", category, &package_id],
+        )
+        .await
+        else {
+            continue;
+        };
+        let Some(component) = parse_resolved_component(&resolved, &package_id) else { continue };
+        let started = run_adb(&app, &["-s", &serial, "shell", "am", "start", "-n", &component]).await?;
+        if started.contains("Error:") {
+            return Err(Error::new(format!("Could not start {component}: {}", started.trim())));
+        }
+        return Ok(());
+    }
+    Err(Error::new(format!("{package_id} has no launchable activity")))
+}
+
+/// The `<package>/<activity>` line of `cmd package resolve-activity --brief`, which also prints a
+/// `priority=…` header line. `None` when nothing resolved (the command then prints no component).
+fn parse_resolved_component(out: &str, package_id: &str) -> Option<String> {
+    let prefix = format!("{package_id}/");
+    out.lines().map(str::trim).find(|l| l.starts_with(&prefix)).map(str::to_owned)
+}
+
+/// Whether `package_id` is the app on screen now. `adb_launch` returns once the TV has accepted
+/// the start; the app can take several seconds more to draw, which the UI polls this to show.
+#[tauri::command]
+pub(crate) async fn adb_is_foreground<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<bool, Error> {
+    let out = run_adb(&app, &["-s", &serial, "shell", "dumpsys", "activity", "activities"]).await?;
+    let needle = format!(" {package_id}/");
+    Ok(out.lines().any(|l| l.contains("ResumedActivity") && l.contains(&needle)))
 }
 
 #[tauri::command]
 pub(crate) async fn adb_force_stop<R: Runtime>(app: AppHandle<R>, serial: String, package_id: String) -> Result<(), Error> {
     run_adb(&app, &["-s", &serial, "shell", "am", "force-stop", &package_id]).await?;
     Ok(())
+}
+
+/// Saves what the TV is showing as a PNG at `path`: `screencap` on the TV, `adb pull`, then delete the
+/// temp file. Not `exec-out screencap -p`: the shell plugin's `output()` splits stdout on every CR/LF
+/// and rejoins it with `\n`, which corrupts binary data (the PNG header gains a byte). Protected
+/// video (DRM) comes out black: the TV blanks it.
+#[tauri::command]
+pub(crate) async fn adb_screenshot<R: Runtime>(app: AppHandle<R>, serial: String, path: String) -> Result<(), Error> {
+    const TMP: &str = "/data/local/tmp/qa-tool-screenshot.png";
+    run_adb(&app, &["-s", &serial, "shell", "screencap", "-p", TMP]).await?;
+    let pulled = run_adb(&app, &["-s", &serial, "pull", TMP, &path]).await;
+    let _ = run_adb(&app, &["-s", &serial, "shell", "rm", "-f", TMP]).await;
+    pulled.map(|_| ())
+}
+
+/// Opens, on the TV itself, the screen that searches for a new remote or Bluetooth accessory
+/// (Settings → Remotes & Accessories → Add accessory), so QA need not reach it with the old remote.
+/// Tries the Android TV Settings activity first, then its action, then the generic Bluetooth
+/// settings. `am start` prints `Error…` or `unable to resolve Intent` and still exits 0 when the
+/// target is missing, so the output is what says whether one opened.
+#[tauri::command]
+pub(crate) async fn adb_open_remote_pairing<R: Runtime>(app: AppHandle<R>, serial: String) -> Result<(), Error> {
+    const ATTEMPTS: [[&str; 2]; 3] = [
+        ["-n", "com.android.tv.settings/.accessories.AddAccessoryActivity"],
+        ["-a", "com.android.tv.settings.accessories.ADD_ACCESSORY_SETTINGS"],
+        ["-a", "android.settings.BLUETOOTH_SETTINGS"],
+    ];
+    let mut last = String::new();
+    for target in ATTEMPTS {
+        let mut args = vec!["-s", serial.as_str(), "shell", "am", "start"];
+        args.extend(target);
+        let out = run_adb(&app, &args).await?;
+        if !out.contains("Error") && !out.contains("unable to resolve") {
+            return Ok(());
+        }
+        last = out;
+    }
+    Err(Error::new(format!("This TV has no screen for adding a remote: {}", last.trim())))
 }
 
 #[tauri::command]
@@ -304,7 +366,18 @@ pub(crate) async fn adb_install<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::derived_name;
+    use super::{derived_name, parse_resolved_component};
+
+    #[test]
+    fn resolved_component_skips_the_priority_header() {
+        let out = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n\
+                   il.co.yes.yesplus/com.onoapps.yestv.ui.activities.splash.SplashActivity\n";
+        assert_eq!(
+            parse_resolved_component(out, "il.co.yes.yesplus").as_deref(),
+            Some("il.co.yes.yesplus/com.onoapps.yestv.ui.activities.splash.SplashActivity")
+        );
+        assert_eq!(parse_resolved_component("No activity found\n", "il.co.yes.yesplus"), None);
+    }
 
     #[test]
     fn derived_name_picks_the_brand() {

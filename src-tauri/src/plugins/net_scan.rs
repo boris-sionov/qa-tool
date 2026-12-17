@@ -86,14 +86,12 @@ async fn describe(d: &LanDevice, lg: &HashMap<Ipv4Addr, LgInfo>) -> (Option<Stri
         }
     }
     if d.open_ports.contains(&8001) {
-        let info = get_json(&format!("http://{ip}:8001/api/v2/")).await;
-        let device = info.as_ref().map(|i| &i["device"]);
-        if let Some(name) = device.and_then(|d| d["name"].as_str()).filter(|n| !n.is_empty()) {
-            let model = device.and_then(|d| d["modelName"].as_str()).filter(|m| !m.is_empty());
+        let device = samsung_device_info(ip).await;
+        if let Some(name) = device.as_ref().and_then(|d| d["name"].as_str()).filter(|n| !n.is_empty()) {
+            let model = device.as_ref().and_then(|d| d["modelName"].as_str()).filter(|m| !m.is_empty());
             // `24_NKL_UHD_T09`: the model year leads.
-            let year = device.and_then(|d| d["model"].as_str()).and_then(samsung_year);
-            // Samsung HTML-escapes it: `55&quot; Crystal UHD`.
-            let name = name.replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+            let year = device.as_ref().and_then(|d| d["model"].as_str()).and_then(samsung_year);
+            let name = unescape_samsung(name);
             return (Some(name), model.map(str::to_owned), year);
         }
     }

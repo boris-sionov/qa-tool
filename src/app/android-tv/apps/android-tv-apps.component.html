@@ -8,6 +8,13 @@
       <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="collectLogs()">
         <i class="bi bi-terminal"></i> Collect logs
       </button>
+      <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="screenshot()">
+        <i class="bi bi-camera"></i> Screenshot
+      </button>
+      <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="pairRemote()"
+              title="Opens the TV's own 'add a remote' screen, so a new remote can be paired">
+        <i class="bi bi-broadcast"></i> Pair remote
+      </button>
       <app-install-menu [sources]="installSources" [disabled]="!serial" (choose)="install($event)"></app-install-menu>
     </div>
   </div>
@@ -15,18 +22,18 @@
 
   <div class="p-4 flex-fill overflow-auto">
     @if (connection.status === 'failed') {
-      <app-error-card [title]="'Cannot connect to ' + connection.device.name" [error]="connectionError!" (retry)="retry()">
+      <app-error-card [title]="'Cannot connect to ' + connection.device.name" [error]="connectionError!" [check]="checkConnection" (retry)="retry()">
       </app-error-card>
     } @else if (connection.status === 'unauthorized') {
       <app-adb-approval [serial]="serial!" [deviceName]="connection.device.name"
                         (approved)="state.checkConnection()"></app-adb-approval>
     } @else if (packagesError) {
-      <app-error-card title="Unable to get installed apps" [error]="packagesError" (retry)="retry()">
+      <app-error-card title="Unable to get installed apps" [error]="packagesError" [check]="checkConnection" (retry)="retry()">
       </app-error-card>
     } @else if (!serial) {
       <app-device-picker kicker="Android TV" [devices]="pickerDevices" [statuses]="(state.statuses$ | async) ?? {}"
                          [loading]="(state.scanning$ | async) ?? false"
-                         (pick)="pick($event)"></app-device-picker>
+                         (pick)="pick($event)" (refresh)="reset()" (scan)="scanForTv()"></app-device-picker>
     } @else if (loading || packages === null) {
       <app-loading-card></app-loading-card>
     } @else if (packages.length === 0) {
@@ -61,22 +68,40 @@
               </div>
 
               <div class="app-actions">
-                <button class="app-action primary" type="button" aria-label="Launch" (click)="launchApp(pkg)">
-                  <i class="bi bi-play-fill"></i>
-                  <span>Launch</span>
+                <button class="app-action primary" type="button" aria-label="Launch"
+                        [disabled]="launching.has(pkg.id)" (click)="launchApp(pkg)">
+                  @if (launching.has(pkg.id)) {
+                    <app-spinner size="sm" tone="inherit"/>
+                    <span>Opening</span>
+                  } @else {
+                    <i class="bi bi-play-fill"></i>
+                    <span>Launch</span>
+                  }
                 </button>
                 <a class="app-action secondary" aria-label="Logs" routerLink="../logs"
-                   [queryParams]="{pkg: pkg.id, name: pkg.name}">
+                   [queryParams]="{pkg: pkg.id, name: pkg.name, serial: serial}">
                   <i class="bi bi-terminal"></i>
                   <span>Logs</span>
                 </a>
-                <button class="app-action warning" type="button" aria-label="Kill" (click)="killApp(pkg)">
-                  <i class="bi bi-stop-fill"></i>
-                  <span>Kill</span>
+                <button class="app-action warning" type="button" aria-label="Kill"
+                        [disabled]="killing.has(pkg.id)" (click)="killApp(pkg)">
+                  @if (killing.has(pkg.id)) {
+                    <app-spinner size="sm" tone="inherit"/>
+                    <span>Stopping</span>
+                  } @else {
+                    <i class="bi bi-stop-fill"></i>
+                    <span>Kill</span>
+                  }
                 </button>
-                <button class="app-action danger" type="button" aria-label="Remove" (click)="removePackage(pkg)">
-                  <i class="bi bi-trash"></i>
-                  <span>Remove</span>
+                <button class="app-action danger" type="button" aria-label="Remove"
+                        [disabled]="removing.has(pkg.id)" (click)="removePackage(pkg)">
+                  @if (removing.has(pkg.id)) {
+                    <app-spinner size="sm" tone="inherit"/>
+                    <span>Removing</span>
+                  } @else {
+                    <i class="bi bi-trash"></i>
+                    <span>Remove</span>
+                  }
                 </button>
               </div>
             </article>
@@ -85,4 +110,5 @@
       </section>
     }
   </div>
+  <app-package-drop platform="android-tv" [enabled]="!!selected && !!serial" [deviceName]="selected?.name ?? ''" (files)="onDrop($event)"></app-package-drop>
 </div>
