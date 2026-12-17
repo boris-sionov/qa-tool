@@ -1,0 +1,484 @@
+{
+ "result": {
+  "_deprecationNotice": {
+   "deprecatedFields": [
+    "hardwareProperties",
+    "deviceProperties",
+    "connectionProperties"
+   ],
+   "deprecatedProperties": {
+    "hardware": {
+     "deviceType": "Use productFamily instead.",
+     "platform": "Use osPlatform instead.",
+     "reality": "Use fidelity instead."
+    },
+    "software": {
+     "osBuildVersions": "Use osBuildUpdate instead."
+    },
+    "state": {
+     "areDeveloperDiskImageServicesAvailable": "Use preparednessState instead"
+    }
+   },
+   "message": "The 'hardwareProperties', 'deviceProperties', 'connectionProperties' fields are deprecated and will be removed in a future release. Use the 'properties' dictionary instead.",
+   "replacement": "properties"
+  },
+  "capabilities": [
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.acquireusageassertion",
+    "name": "Acquire Usage Assertion"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.applicationcontrol",
+    "name": "Application Control"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.capturescreenshot",
+    "name": "Capture Screenshot"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.capturesysdiagnose",
+    "name": "Capture Sysdiagnose"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.configurationprofiles",
+    "name": "Configuration Profile Management"
+   },
+   {
+    "featureIdentifier": "com.apple.dt.serviceconnection.create",
+    "name": "Create Service Connection"
+   },
+   {
+    "featureIdentifier": "com.apple.dt.servicesocket.create",
+    "name": "Create Service Socket"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.customizeappearancesettings",
+    "name": "Customize Appearance Settings"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.customizeuistyle",
+    "name": "Customize User Interface Style"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.disableddiservices",
+    "name": "Disable Developer Disk Image Services"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.disconnectdevice",
+    "name": "Disconnect from Device"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.fetchappicons",
+    "name": "Fetch Application Icons"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.getauthlistingidentifiers",
+    "name": "Fetch AuthListing Identifiers"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.fetchddimetadata",
+    "name": "Fetch Developer Disk Image Services Metadata"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.getdeviceinfo",
+    "name": "Fetch Extended Device Info"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.fetchdyldsharecache",
+    "name": "Fetch dyld Shared Cache Files"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.filesystemoperation",
+    "name": "File Handle Operation"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.getdisplayinfo",
+    "name": "Get Display Information"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.getlockstate",
+    "name": "Get Lock State"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.getmediastreamserverstatus",
+    "name": "Get Media Stream Server Status"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.getmediasupportinfo",
+    "name": "Get Support Info for Media Streams"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.remote.hid.button",
+    "name": "HID Button"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.remote.hid.keyboard",
+    "name": "HID Keyboard"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.remote.hid.scroll",
+    "name": "HID Scroll"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.remote.hid.vendordefined",
+    "name": "HID Vendor Defined"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.installapp",
+    "name": "Install Application"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.installroot",
+    "name": "Install Root"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.launchapplication",
+    "name": "Launch Application"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.listFiles",
+    "name": "List Files"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.listroots",
+    "name": "List Roots"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.default.user.credentials",
+    "name": "Modify Credentials for Default Users for a Device"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.tags",
+    "name": "Modify Tags"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.monitorfilechanges",
+    "name": "Monitor File Changes"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.monitormotion",
+    "name": "Monitor Motion"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.monitorprocesstermination",
+    "name": "Monitor Process for Termination"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.observedarwinnotification",
+    "name": "Observe Darwin Notifications"
+   },
+   {
+    "featureIdentifier": "com.apple.dt.customer.postdarwinnotification",
+    "name": "Post Darwin Notification"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.processcontrol",
+    "name": "Process Control"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.provisioningprofiles",
+    "name": "Provisioning Profile Management"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.querymobilegestalt",
+    "name": "Query MobileGestalt"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.rebootdevice",
+    "name": "Reboot Device"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.renamedevice",
+    "name": "Rename Device"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.screenrecording",
+    "name": "Screen Recording"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.sendmemorywarningtoprocess",
+    "name": "Send Memory Warning to Process"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.sendsignaltoprocess",
+    "name": "Send Signal to Process"
+   },
+   {
+    "featureIdentifier": "com.apple.dt.profile",
+    "name": "Service Hub Profile"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.servicexpcpeerconnection",
+    "name": "Service XPC Peer Connection"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.simulatelocation",
+    "name": "Simulate Device Location"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.spawnexecutable",
+    "name": "Spawn Executable"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.startaudiooutput",
+    "name": "Start Audio Output"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.startmediastream",
+    "name": "Start Media Stream"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.startvideooutput",
+    "name": "Start Video Output"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.stopmediastream",
+    "name": "Stop Media Stream"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.streamapplist",
+    "name": "Stream Application List"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.streamprocesslist",
+    "name": "Stream Process List"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.transferFiles",
+    "name": "Transfer Files"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.uninstallapp",
+    "name": "Uninstall Application"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.uninstallroot",
+    "name": "Uninstall Root"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.remote.universalhid",
+    "name": "Universal HID Service Pool"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.remote.universalhidservice",
+    "name": "UniversalHIDService"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.unpairdevice",
+    "name": "Unpair Host Pairing"
+   },
+   {
+    "featureIdentifier": "com.apple.coredevice.feature.viewdevicescreen",
+    "name": "View Device Screen"
+   }
+  ],
+  "connectionProperties": {
+   "authenticationType": "manualPairing",
+   "isMobileDeviceOnly": false,
+   "lastConnectionDate": "2026-12-17T15:58:00.000Z",
+   "localHostnames": [
+    "gen4-2.coredevice.local",
+    "531B4332-1CD9-511E-8F07-66880756C5A6.coredevice.local",
+    "00008150-000959240E8A401C.coredevice.local"
+   ],
+   "pairingState": "paired",
+   "potentialHostnames": [
+    "gen4-2.coredevice.local",
+    "531B4332-1CD9-511E-8F07-66880756C5A6.coredevice.local",
+    "00008150-000959240E8A401C.coredevice.local"
+   ],
+   "transportType": "localNetwork",
+   "tunnelIPAddress": "fdee:4dcf:4fbc::1",
+   "tunnelState": "connected",
+   "tunnelTransportProtocol": "tcp"
+  },
+  "deviceProperties": {
+   "bootState": "booted",
+   "bootedFromSnapshot": true,
+   "bootedSnapshotName": "com.apple.os.update-8D93B3A36FD1534B4D2B0E78C5F1AC69321AF3D72A84C6C8954712B2955BB3054F452EB44D1754A7E1704E5EA97E6AB8",
+   "ddiServicesAvailable": true,
+   "developerModeStatus": "enabled",
+   "hasInternalOSBuild": false,
+   "name": "gen4",
+   "osBuildUpdate": "24K312",
+   "osVersionNumber": "27.3",
+   "rootFileSystemIsWritable": false,
+   "screenViewingURL": "devices://device/open?id=531B4332-1CD9-511E-8F07-66880756C5A6",
+   "supportsCheckedAllocations": true
+  },
+  "hardwareProperties": {
+   "cpuType": {
+    "name": "arm64e",
+    "subType": -2147483646,
+    "type": 16777228
+   },
+   "deviceType": "appleTV",
+   "ecid": 2631286188032028,
+   "hardwareModel": "J265AP",
+   "internalStorageCapacity": 128000000000,
+   "isProductionFused": true,
+   "marketingName": "Apple TV 4K (4th generation)",
+   "osPlatform": "tvOS",
+   "platform": "tvOS",
+   "productFamily": "appleTV",
+   "productType": "AppleTV18,1",
+   "reality": "physical",
+   "serialNumber": "D60RXG7NHR",
+   "supportedCPUTypes": [
+    {
+     "name": "arm64e",
+     "subType": -2147483646,
+     "type": 16777228
+    },
+    {
+     "name": "arm64",
+     "subType": 0,
+     "type": 16777228
+    }
+   ],
+   "supportedDeviceFamilies": [
+    3
+   ],
+   "thinningProductType": "AppleTV18,1",
+   "udid": "00008150-000959240E8A401C"
+  },
+  "identifier": "531B4332-1CD9-511E-8F07-66880756C5A6",
+  "properties": {
+   "connection": {
+    "authenticationType": "manualPairing",
+    "lastConnectionDate": 819215880,
+    "pairingState": "paired",
+    "screenViewingURL": {
+     "relative": "devices://device/open?id=531B4332-1CD9-511E-8F07-66880756C5A6"
+    },
+    "state": "connected",
+    "transportType": "localNetwork",
+    "tunnelIPAddressString": "fdee:4dcf:4fbc::1",
+    "tunnelTransportProtocol": "tcp"
+   },
+   "hardware": {
+    "cpuCount": {
+     "logicalCores": 5,
+     "packages": 1,
+     "physicalCores": 5
+    },
+    "cpuType": {
+     "subtype": 18446744071562067970,
+     "type": 16777228
+    },
+    "deviceType": "appleTV",
+    "ecid": 2631286188032028,
+    "fidelity": "physical",
+    "hasActionButton": false,
+    "internalStorageCapacity": 128000000000,
+    "marketingName": "Apple TV 4K (4th generation)",
+    "osPlatform": "tvOS",
+    "platform": "tvOS",
+    "productFamily": "appleTV",
+    "productType": "AppleTV18,1",
+    "reality": "physical",
+    "serialNumber": "D60RXG7NHR",
+    "supportedBiometrics": [],
+    "supportedCPUTypes": [
+     {
+      "subtype": 18446744071562067970,
+      "type": 16777228
+     },
+     {
+      "subtype": 0,
+      "type": 16777228
+     }
+    ],
+    "supportedDeviceFamilies": [
+     3
+    ],
+    "supportsSiri": true,
+    "thinningProductType": "AppleTV18,1",
+    "udid": "00008150-000959240E8A401C"
+   },
+   "software": {
+    "osBuildUpdate": {
+     "majorLetterComponent": "K",
+     "majorNumberComponent": 24,
+     "name": "24K312",
+     "revisionVersion": {
+      "components": [
+       24,
+       11,
+       312,
+       0,
+       0
+      ],
+      "originalComponentsCount": 5,
+      "stringValue": "24.11.312.0.0"
+     },
+     "trainProgram": "tvOS",
+     "updateNumberComponent": 312
+    },
+    "osBuildVersions": {
+     "buildVersion": {
+      "majorLetterComponent": "K",
+      "majorNumberComponent": 24,
+      "name": "24K312",
+      "revisionVersion": {
+       "components": [
+        24,
+        11,
+        312,
+        0,
+        0
+       ],
+       "originalComponentsCount": 5,
+       "stringValue": "24.11.312.0.0"
+      },
+      "trainProgram": "tvOS",
+      "updateNumberComponent": 312
+     },
+     "supplementalBuildVersion": {
+      "majorLetterComponent": "K",
+      "majorNumberComponent": 24,
+      "name": "24K312",
+      "revisionVersion": {
+       "components": [
+        24,
+        11,
+        312,
+        0,
+        0
+       ],
+       "originalComponentsCount": 5,
+       "stringValue": "24.11.312.0.0"
+      },
+      "trainProgram": "tvOS",
+      "updateNumberComponent": 312
+     }
+    },
+    "osVersionNumber": {
+     "components": [
+      27,
+      3,
+      0,
+      0,
+      0
+     ],
+     "originalComponentsCount": 2,
+     "stringValue": "27.3"
+    },
+    "supportsCheckedAllocations": true
+   },
+   "state": {
+    "areDeveloperDiskImageServicesAvailable": true,
+    "bootState": "booted",
+    "developerModeStatus": {
+     "enabled": {
+      "mode": 1
+     }
+    },
+    "name": "gen4",
+    "preparednessState": 7
+   }
+  },
+  "propertyDisplayNames": null,
+  "visibilityClass": "default"
+ }
+}

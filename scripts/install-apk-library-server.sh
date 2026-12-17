@@ -29,8 +29,10 @@ done
 EOF
 chmod +x ~/apk-library/run.sh
 
-# Start at boot, once.
-( crontab -l 2>/dev/null | grep -v 'apk-library/run.sh'; echo '@reboot ~/apk-library/run.sh' ) | crontab -
+# Start at boot, once. `|| true`: with an empty crontab grep -v prints nothing and exits 1, and under
+# `set -e` that used to end the subshell before the @reboot line was written — an empty crontab
+# was installed, and the library stayed down after the server's first reboot.
+{ crontab -l 2>/dev/null | grep -v 'apk-library/run.sh' || true; echo '@reboot ~/apk-library/run.sh'; } | crontab -
 
 # (Re)start now.
 pkill -f 'apk-library/run.sh' 2>/dev/null || true

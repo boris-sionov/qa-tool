@@ -1,0 +1,76 @@
+<div class="w-100 h-100 d-flex flex-column overflow-visible">
+  @if (selected) {
+  <div class="manager-toolbar bg-panel border-bottom">
+    <app-device-chip [name]="selected.name" [status]="chipStatus" (back)="state.select(null)"></app-device-chip>
+    <div class="install-btn-container">
+      <button type="button" class="collect-logs-btn" [disabled]="!selected.connected" (click)="collectLogs()">
+        <i class="bi bi-terminal"></i> Collect logs
+      </button>
+      <button type="button" class="collect-logs-btn" [disabled]="!selected.connected" (click)="screenshot()">
+        <i class="bi bi-camera"></i> Screenshot
+      </button>
+      <button type="button" class="collect-logs-btn" [disabled]="!selected.connected || launching.has('com.apple.TestFlight')" (click)="openTestFlight()">
+        <i class="bi bi-airplane"></i> Open TestFlight
+      </button>
+    </div>
+  </div>
+  }
+
+  <div class="p-4 flex-fill overflow-auto">
+    @if (appsError) {
+      <app-error-card [title]="selected?.connected === false ? 'Cannot reach ' + selected!.name : 'Unable to get installed apps'" [error]="appsError" [check]="checkConnection" (retry)="retry()"></app-error-card>
+    } @else if (!selected) {
+      @if (state.error && state.devices === null) {
+        <app-error-card title="Xcode is required" [error]="$any({message: state.error})" (retry)="state.refresh()"></app-error-card>
+      } @else {
+        <app-device-picker kicker="Apple TV" icon="bi-tv" [devices]="pickerDevices" [statuses]="pickerStatuses"
+                           [loading]="state.devices === null" [emptyLink]="['../devices']" (pick)="state.select($event)"></app-device-picker>
+      }
+    } @else if (apps === null) {
+      <app-loading-card></app-loading-card>
+    } @else {
+      <section class="android-apps-shell">
+        <app-list-header kicker="Apple TV" [shown]="shown.length" [total]="apps.length" [refreshing]="loading"
+                         [(search)]="search" (refresh)="loadApps()"></app-list-header>
+        <div class="app-list">
+          @for (app of shown; track app.bundleId) {
+            <article class="app-row">
+              <div class="app-identity">
+                <div class="app-icon-frame">
+                  @if (app.icon) {
+                    <img [src]="app.icon" [alt]="app.name" class="app-icon-img">
+                  } @else {
+                    <div class="app-icon-placeholder">tv</div>
+                  }
+                </div>
+                <div class="app-copy">
+                  <div class="app-title">{{ app.name }}</div>
+                  <div class="app-meta">
+                    <span class="version-pill">v{{ app.version || 'unknown' }} ({{ app.build }})</span>
+                    <span class="package-id">{{ app.bundleId }}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="app-actions">
+                <button class="app-action primary" type="button" aria-label="Launch" [disabled]="launching.has(app.bundleId)" (click)="launch(app)">
+                  @if (launching.has(app.bundleId)) { <app-spinner size="sm" tone="inherit"/><span>Opening</span> }
+                  @else { <i class="bi bi-play-fill"></i><span>Launch</span> }
+                </button>
+                <button class="app-action warning" type="button" aria-label="Kill" [disabled]="killing.has(app.bundleId)" (click)="kill(app)">
+                  @if (killing.has(app.bundleId)) { <app-spinner size="sm" tone="inherit"/><span>Stopping</span> }
+                  @else { <i class="bi bi-stop-fill"></i><span>Kill</span> }
+                </button>
+                <button class="app-action danger" type="button" aria-label="Remove" [disabled]="removing.has(app.bundleId)" (click)="remove(app)">
+                  @if (removing.has(app.bundleId)) { <app-spinner size="sm" tone="inherit"/><span>Removing</span> }
+                  @else { <i class="bi bi-trash"></i><span>Remove</span> }
+                </button>
+              </div>
+            </article>
+          } @empty {
+            <p class="text-center text-secondary mt-4">No apps match.</p>
+          }
+        </div>
+      </section>
+    }
+  </div>
+</div>

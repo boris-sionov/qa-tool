@@ -1,0 +1,94 @@
+{
+ "result": {
+  "devices": [
+   {
+    "connectionProperties": {
+     "pairingState": "paired",
+     "tunnelState": "unavailable",
+     "transportType": null
+    },
+    "deviceProperties": {
+     "name": "Test iPhone",
+     "osVersionNumber": "18.2",
+     "osBuildUpdate": "22C152"
+    },
+    "hardwareProperties": {
+     "deviceType": "iPhone",
+     "marketingName": "iPhone 13 mini",
+     "productType": "iPhone14,4",
+     "reality": "physical",
+     "udid": "00008110-00066C290233801E",
+     "platform": "iOS"
+    },
+    "identifier": "4F4029DD-7355-5027-99C1-9B03A7531014",
+    "visibilityClass": "default"
+   },
+   {
+    "connectionProperties": {
+     "pairingState": "paired",
+     "tunnelState": "connected",
+     "transportType": "localNetwork"
+    },
+    "deviceProperties": {
+     "name": "gen4",
+     "osVersionNumber": "27.3",
+     "osBuildUpdate": "24K312"
+    },
+    "hardwareProperties": {
+     "deviceType": "appleTV",
+     "marketingName": "Apple TV 4K (4th generation)",
+     "productType": "AppleTV18,1",
+     "reality": "physical",
+     "udid": "00008150-000959240E8A401C",
+     "platform": "tvOS"
+    },
+    "identifier": "531B4332-1CD9-511E-8F07-66880756C5A6",
+    "visibilityClass": "default"
+   },
+   {
+    "connectionProperties": {
+     "pairingState": "paired",
+     "tunnelState": "unavailable",
+     "transportType": null
+    },
+    "deviceProperties": {
+     "name": "Test iPhone",
+     "osVersionNumber": "27.2",
+     "osBuildUpdate": "24B119"
+    },
+    "hardwareProperties": {
+     "deviceType": "iPhone",
+     "marketingName": "iPhone 11",
+     "productType": "iPhone12,1",
+     "reality": "physical",
+     "udid": "00008030-000A39A21E40A02E",
+     "platform": "iOS"
+    },
+    "identifier": "59E7BCC4-A2AC-5783-ABAB-E68415B49A4C",
+    "visibilityClass": "default"
+   },
+   {
+    "connectionProperties": {
+     "pairingState": "paired",
+     "tunnelState": "disconnected",
+     "transportType": "sameMachine"
+    },
+    "deviceProperties": {
+     "name": "Test iPhone",
+     "osVersionNumber": "27.2",
+     "osBuildUpdate": "24B8117"
+    },
+    "hardwareProperties": {
+     "deviceType": "iPhone",
+     "marketingName": "iPhone 18 Pro",
+     "productType": "iPhone19,2",
+     "reality": "simulated",
+     "udid": "4275A60F-C4CF-4E15-8A30-8B009F2C830A",
+     "platform": "iOS"
+    },
+    "identifier": "4275A60F-C4CF-4E15-8A30-8B009F2C830A",
+    "visibilityClass": "simulators"
+   }
+  ]
+ }
+}
