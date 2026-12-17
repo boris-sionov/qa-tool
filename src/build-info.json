@@ -1,8 +1,8 @@
 {
-  "version": "1.63.0",
-  "build": 63,
-  "commit": "fc2e4a8",
+  "version": "1.64.0",
+  "build": 64,
+  "commit": "fd89208",
   "branch": "main",
   "dirty": false,
-  "builtAt": "2026-12-17T20:22:12Z"
+  "builtAt": "2026-12-17T20:26:38Z"
 }
