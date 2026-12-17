@@ -7,10 +7,11 @@ import {AdbService} from '../../../core/services/adb.service';
 import {extractMessage} from '../../../core/utils/error.utils';
 import {readCdpTarget, readLogTarget} from './log-target';
 import {CdpEvent} from './cdp';
+import {collapseRepeats, matchesQuery, parseQuery, ShownLine} from './console-filter';
 import {CdpSession, discoverTarget} from './cdp-session';
 import {CURL_TAG, isSecretHeader, LogLine, maskLine, NetworkCall, NetworkTracker, parseLine} from './logcat';
 import {
-    callsToText, contentType, defaultView, hexDump, highlightJson, isPlayerCall, JsonNode, manifestUrl, nextRow, parseJson, queryParams, rawText, Side, Token, toCurl, View,
+    callsToText, contentType, defaultView, hexDump, highlightJson, JsonNode, manifestUrl, nextRow, parseJson, queryParams, rawText, Side, Token, toCurl, View,
     VIEW_LABEL, viewsFor,
 } from './viewers';
 
@@ -37,7 +38,8 @@ interface Parsed { len: number; root: JsonNode | null; text: string; tokens?: To
 export class LogViewerComponent implements OnInit, OnDestroy {
     @ViewChild('scroller') scroller?: ElementRef<HTMLElement>;
 
-    readonly levels = ['V', 'D', 'I', 'W', 'E'];
+    /** A web TV's console has no Verbose, so its list starts at D. */
+    get levels(): string[] { return this.feed === 'cdp' ? ['D', 'I', 'W', 'E'] : ['V', 'D', 'I', 'W', 'E']; }
     serial = '';
     pkg = '';
     name = '';
@@ -46,8 +48,6 @@ export class LogViewerComponent implements OnInit, OnDestroy {
     tab: 'network' | 'log' = 'network';
     level = 'V';
     search = '';
-    /** Network tab: only the calls that start or report playback. */
-    playerOnly = false;
     paused = false;
     showSecrets = false;
     status: 'connecting' | 'live' | 'ended' | 'error' = 'connecting';
@@ -67,7 +67,9 @@ export class LogViewerComponent implements OnInit, OnDestroy {
     reqPct = 35;
     readonly label = VIEW_LABEL;
     private trees = new Map<string, Parsed>();
-    visibleLines: LogLine[] = [];
+    visibleLines: ShownLine[] = [];
+    /** Log tab: fold runs of the same message into one line with a count. */
+    collapse = false;
     visibleCalls: NetworkCall[] = [];
     hasCurlLines = false;
 
@@ -103,6 +105,7 @@ export class LogViewerComponent implements OnInit, OnDestroy {
 
     private async startCdp(): Promise<void> {
         this.feed = 'cdp';
+        this.level = 'D';
         const target = readCdpTarget(this.route.snapshot.queryParamMap);
         if (!target) {
             this.fail('No device or app selected — open this from the Apps list.');
@@ -187,13 +190,11 @@ export class LogViewerComponent implements OnInit, OnDestroy {
 
     /** Re-applies the level and search filters. */
     refresh(): void {
-        const q = this.search.trim().toLowerCase();
+        const q = parseQuery(this.search);
         const min = LEVELS.indexOf(this.level);
-        this.visibleLines = this.lines
-            .filter(l => LEVELS.indexOf(l.level) >= min && (!q || l.raw.toLowerCase().includes(q)))
-            .slice(-SHOWN);
-        this.visibleCalls = this.calls
-            .filter(c => (!this.playerOnly || isPlayerCall(c)) && (!q || `${c.method} ${c.url} ${c.status}`.toLowerCase().includes(q)));
+        const shown = this.lines.filter(l => LEVELS.indexOf(l.level) >= min && matchesQuery(l.raw, q));
+        this.visibleLines = (this.collapse ? collapseRepeats(shown) : shown).slice(-SHOWN);
+        this.visibleCalls = this.calls.filter(c => matchesQuery(`${c.method} ${c.url} ${c.status}`, q));
     }
 
     views(c: NetworkCall, side: Side): View[] { return viewsFor(c, side); }

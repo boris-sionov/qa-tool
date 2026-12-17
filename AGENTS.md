@@ -1172,23 +1172,6 @@ the body with a pattern, since the logger can cut a long body). It opens the sys
 is `type="dynamic"`, `minimumUpdatePeriod` PT16S, and carries `UTCTiming` `urn:mpeg:dash:utc:http-head:2014`,
 which Media3 logged once as `E DashMediaSource: Unsupported UTC timing scheme` (PREVIEW player, not the MAIN
 one). **The button itself has not been clicked in the running app** — only the helper is unit-tested.
-The Network tab's filter bar also has a **Player** toggle (`isPlayerCall()`, `viewers.ts`, specced): it keeps only
-the calls that start or report playback — `…/videos/playlist`, `…/videos/player/…`, `…/types/VIDEO/sessions/…` and
-any `.livx` / `.m3u8` / `.mpd` URL — and combines with the search box. It filters the API calls only; the player's
-own lines (`PlayerAnalyticsMediator`, NPAW, `SkipPreventionHost`) are in the **Log** tab. Not tried in the running app.
-
-**Arrow keys and Save log (every platform's viewer, `LogViewerComponent`).** Checked in the running app on
-2026-12-17 (Samsung / LG).
-- **Up / Down move the selection** in the Network list to the previous / next request instead of scrolling it; Home /
-  End jump to the first / last (`nextRow()`, `viewers.ts`, specced; `onRowKey` on the `.rows` box). A click on a row
-  also focuses it (`pick()`): WebKit does not focus a button on click, so without that the keys never reach the list.
-  Rows keep their DOM node across the 250 ms refresh (`track c.id`), so the focus survives new requests.
-- **Save log** (filter bar, beside Show tokens) opens the save dialog (`plugin-dialog` + `plugin-fs`, as Collect logs
-  does) and writes **what the open tab lists, all of it, not only what the filter leaves**: on **Log** the log lines, on
-  **Network** every request as text (`callsToText()`: heading, then request and response as `rawText`). Network is
-  saved as requests because a web TV's feed has no curl lines in the log. Tokens (Cookie, Authorization, session ids)
-  are masked line by line unless *Show tokens* is on, like the screen. File name `<app>_log_<time>.txt` /
-  `<app>_network_<time>.txt`; the button is off while the tab is empty and the result shows beside it.
 
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
@@ -1234,9 +1217,19 @@ webview (`csp` is `null`, as the old stress test did). `cdp.ts` (`CdpTranslator`
 - **Capture starts at attach**; CDP does not replay earlier requests. Bodies of media (video, audio, image, font) are
   not read, a body over 2 MB is cut, and a body the TV has already dropped is left empty. WebSockets, SSE and
   worker or iframe requests are not captured. Levels map console to I / D / W / E, so the Log filter's V has nothing.
+- **Console** (`cdp.ts`): `console.*` goes through the browser's own format (`%s %d %i %f %o %O %j`, `%c` dropped),
+  `console.error` / `trace` / `assert` carry their stack as the rows after them, `console.group` indents what is
+  inside, an uncaught error is one row a line (its own stack), and a thrown string is shown as `Uncaught "…"`.
+  Objects are one line from their preview (no expanding); there is no input line. Messages the page wrote before
+  attaching arrive too (`Runtime.enable` replays them, seen on the LG, not tested on its own).
+- **Search box, every tab and platform** (`console-filter.ts`, specced): a word after `-` hides the lines or
+  requests holding it (`player -[events] -npaw`); plain words are matched as typed. The Log tab has **Collapse
+  repeats**: runs of the same message, numbers aside, fold into one row with `×N` (the LG's `[events] time …` every
+  350 ms goes from 1000 rows to 1). A web TV's level list starts at D (the console has no Verbose).
 - **Checked on 2026-12-17** against an LG at `192.168.50.52` (FreeTV preprod): Network list with headers, Log with
-  console lines, in the browser pane with a mocked Tauri layer. **Not tried:** the button in the real Tauri window,
-  Samsung on a TV, and Logs and Inspect open together.
+  console lines, `-word` and Collapse repeats on the live stream, in the browser pane with a mocked Tauri layer.
+  **Not seen live:** stack rows and groups (that page logged no `console.error` in the minutes watched; specs only),
+  the button in the real Tauri window, and Samsung on a TV.
 
 ### LG WebOS (Luna API)
 - **Connection:** SSH port 22 / 9922, Ed25519 key auth

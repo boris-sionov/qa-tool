@@ -148,13 +148,6 @@ export function manifestUrl(c: NetworkCall): string | null {
     return src ? src.replace(/^\/\//, 'https://') : null;
 }
 
-const PLAYER_CALL = /\/videos\/(playlist|player\/)|\/types\/VIDEO\/sessions\/|\.(livx|m3u8|mpd)(\?|$)/i;
-
-/** A call that starts or reports playback: the playlist (which carries the manifest), the player config, the video session, a stream file. */
-export function isPlayerCall(c: NetworkCall): boolean {
-    return PLAYER_CALL.test(c.url.split('#')[0]);
-}
-
 const PAGE = 200;
 
 /** A JSON value in the tree; its children are made when it is first opened, so a big body stays quick. */

@@ -58,6 +58,42 @@ export function argText(a: RemoteObject): string {
     return a.description ?? a.type ?? '';
 }
 
+interface CallFrame { functionName?: string; url?: string; lineNumber?: number; columnNumber?: number }
+interface StackTrace { callFrames?: CallFrame[] }
+
+const MAX_FRAMES = 12;
+
+/** `    at fn (url:line:col)`, one per frame, as DevTools writes a stack (its line and column numbers start at 1). */
+export function stackLines(st: StackTrace | undefined): string[] {
+    return (st?.callFrames ?? []).slice(0, MAX_FRAMES).map(f =>
+        `    at ${f.functionName || '(anonymous)'} (${f.url || '<anonymous>'}:${(f.lineNumber ?? 0) + 1}:${(f.columnNumber ?? 0) + 1})`);
+}
+
+const FORMAT = /%([sdifoOjc%])/g;
+
+/**
+ * The text of one console call. A first argument with `%s %d %i %f %o %O %j %c` is a format string, as in the
+ * browser: each specifier takes the next argument (`%c` takes one and prints nothing), the rest follow after a space.
+ */
+export function consoleText(args: RemoteObject[]): string {
+    const first = args[0];
+    if (!first) return '';
+    if (first.type !== 'string' || typeof first.value !== 'string' || !/%[sdifoOjc]/.test(first.value)) return args.map(argText).join(' ');
+    let next = 1;
+    const out = first.value.replace(FORMAT, (m, c: string) => {
+        if (c === '%') return '%';
+        if (next >= args.length) return m;
+        const a = args[next++];
+        if (c === 'c') return '';
+        if (c === 'd' || c === 'i' || c === 'f') {
+            const n = typeof a.value === 'number' ? a.value : Number(argText(a));
+            return Number.isNaN(n) ? 'NaN' : String(c === 'i' ? Math.trunc(n) : n);
+        }
+        return argText(a);
+    });
+    return [out, ...args.slice(next).map(argText)].join(' ');
+}
+
 /** Text of a response body: UTF-8 when it decodes, otherwise a note with its size. */
 function decodeBody(body: string, base64: boolean): string {
     let text = body;
@@ -79,6 +115,8 @@ function decodeBody(body: string, base64: boolean): string {
 export class CdpTranslator {
     private open = new Map<string, { call: NetworkCall; t0: number; mime: string }>();
     private nextId = 1;
+    /** How deep `console.group` has gone: what is logged inside is indented. */
+    private groups = 0;
 
     handle(method: string, p: any): CdpResult {
         switch (method) {
@@ -88,15 +126,8 @@ export class CdpTranslator {
             case 'Network.loadingFailed': return this.loadingFailed(p);
             case 'Network.requestWillBeSentExtraInfo': return this.requestHeaders(p);
             case 'Network.responseReceivedExtraInfo': return this.responseHeaders(p);
-            case 'Runtime.consoleAPICalled': {
-                const msg = (p.args ?? []).map(argText).join(' ');
-                return {events: [{line: lineOf(p.timestamp ?? Date.now(), LEVEL[p.type] ?? 'I', 'console', msg)}]};
-            }
-            case 'Runtime.exceptionThrown': {
-                const d = p.exceptionDetails ?? {};
-                const where = d.url ? ` (${d.url}:${(d.lineNumber ?? 0) + 1})` : '';
-                return {events: [{line: lineOf(p.timestamp ?? Date.now(), 'E', 'exception', `${d.exception?.description ?? d.text ?? 'Uncaught'}${where}`)}]};
-            }
+            case 'Runtime.consoleAPICalled': return this.console(p);
+            case 'Runtime.exceptionThrown': return this.exception(p);
             case 'Log.entryAdded': {
                 const e = p.entry ?? {};
                 const level = e.level === 'error' ? 'E' : e.level === 'warning' ? 'W' : e.level === 'verbose' ? 'D' : 'I';
@@ -104,6 +135,41 @@ export class CdpTranslator {
             }
             default: return {events: []};
         }
+    }
+
+    private console(p: any): CdpResult {
+        const ms = p.timestamp ?? Date.now();
+        const type: string = p.type ?? 'log';
+        if (type === 'clear') return {events: []};
+        if (type === 'endGroup') {
+            this.groups = Math.max(0, this.groups - 1);
+            return {events: []};
+        }
+        const indent = '  '.repeat(this.groups);
+        const level = LEVEL[type] ?? 'I';
+        let text = consoleText(p.args ?? []);
+        if (type === 'assert') text = `Assertion failed${text ? ': ' + text : ''}`;
+        if (type === 'trace') text = text || 'console.trace';
+        const group = type === 'startGroup' || type === 'startGroupCollapsed';
+        if (group) text = `▾ ${text || 'console.group'}`;
+        const lines = [lineOf(ms, level, 'console', indent + text)];
+        if (type === 'error' || type === 'trace' || type === 'assert') {
+            for (const f of stackLines(p.stackTrace)) lines.push(lineOf(ms, level, 'console', indent + f));
+        }
+        if (group) this.groups++;
+        return {events: lines.map(line => ({line}))};
+    }
+
+    /** The error's own text (it carries its stack), one row a line, with where it was thrown on the first. */
+    private exception(p: any): CdpResult {
+        const d = p.exceptionDetails ?? {};
+        const ms = p.timestamp ?? Date.now();
+        const ex = d.exception ?? {};
+        const own: string = ex.description ?? (ex.value !== undefined ? `Uncaught ${JSON.stringify(ex.value)}` : d.text ?? 'Uncaught');
+        const [head, ...rest] = own.split('\n');
+        const where = d.url ? ` (${d.url}:${(d.lineNumber ?? 0) + 1})` : '';
+        const extra = rest.length ? rest : stackLines(d.stackTrace);
+        return {events: [lineOf(ms, 'E', 'exception', head + where), ...extra.map(t => lineOf(ms, 'E', 'exception', t))].map(line => ({line}))};
     }
 
     /** The body fetched for `requestId` arrived (or could not be read: pass `null`). */

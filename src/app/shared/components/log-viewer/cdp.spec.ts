@@ -1,4 +1,4 @@
-import {argText, CdpEvent, CdpTranslator, pickTarget} from './cdp';
+import {argText, CdpEvent, CdpTranslator, consoleText, pickTarget, stackLines} from './cdp';
 import {NetworkCall} from './logcat';
 
 const calls = (events: CdpEvent[]) => events.filter((e): e is {call: NetworkCall} => 'call' in e).map(e => e.call);
@@ -115,6 +115,73 @@ describe('CdpTranslator console', () => {
         expect(argText({type: 'object', description: 'Object', preview: {properties: [{name: 'a', type: 'number', value: '1'}, {name: 'b', type: 'string', value: 'x'}]}})).toBe('Object {a: 1, b: "x"}');
         expect(argText({type: 'object', subtype: 'array', description: 'Array(2)', preview: {subtype: 'array', properties: [{name: '0', type: 'number', value: '1'}, {name: '1', type: 'number', value: '2'}]}})).toBe('[1, 2]');
         expect(argText({type: 'number', value: 5})).toBe('5');
+    });
+});
+
+const str = (value: string) => ({type: 'string', value});
+const num = (value: number) => ({type: 'number', value});
+const msgs = (events: CdpEvent[]) => events.map(e => ('line' in e ? e.line.msg : ''));
+
+describe('console text and stacks', () => {
+    it('fills %s %d %i %f and drops %c, then appends the rest', () => {
+        expect(consoleText([str('user %s is %d (%i) %f %c.'), str('bo'), num(7.5), num(7.9), num(0.25), str('color:red')])).toBe('user bo is 7.5 (7) 0.25 .');
+        expect(consoleText([str('a %s'), str('x'), str('extra'), num(2)])).toBe('a x extra 2');
+        expect(consoleText([str('100%% sure %s'), str('yes')])).toBe('100% sure yes');
+    });
+
+    it('leaves a specifier with no argument, and a plain first argument, as typed', () => {
+        expect(consoleText([str('only %s')])).toBe('only %s');
+        expect(consoleText([str('plain'), num(1)])).toBe('plain 1');
+        expect(consoleText([])).toBe('');
+    });
+
+    it('writes a stack as `at fn (url:line:col)`, 1-based, capped', () => {
+        const frames = Array.from({length: 20}, (_, i) => ({functionName: i ? 'f' + i : '', url: 'app.js', lineNumber: i, columnNumber: 4}));
+        const out = stackLines({callFrames: frames});
+        expect(out.length).toBe(12);
+        expect(out[0]).toBe('    at (anonymous) (app.js:1:5)');
+        expect(out[1]).toBe('    at f1 (app.js:2:5)');
+    });
+
+    it('console.error carries its stack as following rows; log does not', () => {
+        const t = new CdpTranslator();
+        const st = {callFrames: [{functionName: 'load', url: 'a.js', lineNumber: 9, columnNumber: 0}]};
+        const err = t.handle('Runtime.consoleAPICalled', {type: 'error', timestamp: 1, args: [str('boom')], stackTrace: st}).events;
+        expect(msgs(err)).toEqual(['boom', '    at load (a.js:10:1)']);
+        const log = t.handle('Runtime.consoleAPICalled', {type: 'log', timestamp: 1, args: [str('hi')], stackTrace: st}).events;
+        expect(msgs(log)).toEqual(['hi']);
+    });
+
+    it('assert and trace say what they are', () => {
+        const t = new CdpTranslator();
+        expect(msgs(t.handle('Runtime.consoleAPICalled', {type: 'assert', timestamp: 1, args: [str('x > 0')]}).events)).toEqual(['Assertion failed: x > 0']);
+        expect(msgs(t.handle('Runtime.consoleAPICalled', {type: 'trace', timestamp: 1, args: []}).events)).toEqual(['console.trace']);
+    });
+
+    it('indents what is logged inside console.group and ignores clear', () => {
+        const t = new CdpTranslator();
+        const one = (type: string, ...args: object[]) => msgs(t.handle('Runtime.consoleAPICalled', {type, timestamp: 1, args}).events);
+        expect(one('startGroup', str('Player'))).toEqual(['▾ Player']);
+        expect(one('log', str('inside'))).toEqual(['  inside']);
+        expect(one('startGroupCollapsed', str('deep'))).toEqual(['  ▾ deep']);
+        expect(one('log', str('deeper'))).toEqual(['    deeper']);
+        expect(one('endGroup')).toEqual([]);
+        expect(one('endGroup')).toEqual([]);
+        expect(one('endGroup')).toEqual([]);
+        expect(one('log', str('out'))).toEqual(['out']);
+        expect(one('clear')).toEqual([]);
+    });
+
+    it('an exception with a stack becomes one row a line, where-thrown on the first', () => {
+        const t = new CdpTranslator();
+        const ev = t.handle('Runtime.exceptionThrown', {timestamp: 1, exceptionDetails: {url: 'app.js', lineNumber: 4, exception: {description: 'TypeError: x\n    at a (app.js:5:1)\n    at b (app.js:9:2)'}}}).events;
+        expect(msgs(ev)).toEqual(['TypeError: x (app.js:5)', '    at a (app.js:5:1)', '    at b (app.js:9:2)']);
+    });
+
+    it('a thrown string has no description: it is shown quoted, with the stack from the details', () => {
+        const t = new CdpTranslator();
+        const ev = t.handle('Runtime.exceptionThrown', {timestamp: 1, exceptionDetails: {exception: {value: 'oops'}, stackTrace: {callFrames: [{functionName: 'go', url: 'a.js', lineNumber: 0, columnNumber: 0}]}}}).events;
+        expect(msgs(ev)).toEqual(['Uncaught "oops"', '    at go (a.js:1:1)']);
     });
 });
 

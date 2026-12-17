@@ -145,7 +145,7 @@
     <ng-container *ngTemplateOutlet="filterbar"></ng-container>
     <div class="raw" #scroller>
       @for (l of visibleLines; track $index) {
-        <div class="row lv-{{ l.level }}">{{ text(l) }}</div>
+        <div class="row lv-{{ l.level }}">{{ text(l) }}@if (l.repeat && l.repeat > 1) { <span class="rep">×{{ l.repeat }}</span> }</div>
       }
     </div>
   }
@@ -160,12 +160,12 @@
       </select>
     }
     <input id="logs-filter" type="search" [(ngModel)]="search" (ngModelChange)="refresh()"
-           [placeholder]="tab === 'network' ? 'URL, method or status' : 'Search the log'">
-    @if (tab === 'network') {
-      <button type="button" class="tool" [attr.aria-pressed]="playerOnly" [class.active]="playerOnly"
-              title="Only the calls that start or report playback: playlist (with the manifest), player configuration, video session"
-              (click)="playerOnly = !playerOnly; refresh()">
-        <i class="bi bi-play-btn"></i>Player
+           [placeholder]="tab === 'network' ? 'URL, method or status; -word hides' : 'Search the log; -word hides'">
+    @if (tab === 'log') {
+      <button type="button" class="tool" [attr.aria-pressed]="collapse" [class.active]="collapse"
+              title="Fold runs of the same message into one line with a count (numbers are ignored)"
+              (click)="collapse = !collapse; refresh()">
+        <i class="bi bi-layers"></i>Collapse repeats
       </button>
     }
     <button type="button" class="tool" (click)="paused = !paused">
