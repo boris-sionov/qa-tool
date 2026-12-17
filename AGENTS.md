@@ -1459,7 +1459,7 @@ deep sleep, network logs.
 on a supervised device (`cfgutil install-profile` answers 625), and supervising erases the TV (Apple
 Configurator → Prepare). Postponed.
 
-The platform logo `assets/platform-logos/apple-tv.webp` is our own drawing (the Apple glyph and "tv" in white on a dark navy tile with a silver-blue rim, drawn to the size and corner radius of the other five, 2026-12-17), not official artwork; swap in the real file when one is supplied.
+The platform logo `assets/platform-logos/apple-tv.webp` is the same style as the other five: 512 px, transparent corners, dark rounded square with the cyan edge (replaced the placeholder on 2026-12-17).
 
 ### VIDAA TV (Hisense)
 
