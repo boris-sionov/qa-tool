@@ -28,18 +28,30 @@
     <div class="stack" #stack>
       <!-- The calls, newest at the bottom, like Charles' Sequence. -->
       <div class="list" [style.flex-basis.%]="listPct">
-        <div class="cols head"><span>Code</span><span>Method</span><span>Host</span><span>Path</span><span>Start</span><span>Duration</span><span>Size</span><span>Status</span></div>
-        <div class="rows" #scroller (keydown)="onRowKey($event)">
+        <div class="rows" #scroller (keydown)="onRowKey($event)" (scroll)="closeMenu()">
+          <!-- The header sits inside the scroller, so it scrolls sideways with the rows. Click sorts, the grip on the right edge resizes, as in Charles. -->
+          <div class="cols head" role="row" [style.grid-template-columns]="grid" [style.min-width.px]="tableWidth">
+            @for (col of columns; track col.key) {
+              <div class="th" [class.num]="col.num" role="columnheader" [attr.aria-sort]="ariaSort(col.key)">
+                <button type="button" class="hbtn" [title]="'Sort by ' + col.label" (click)="sortBy(col.key)">
+                  <span class="lbl">{{ col.label }}</span>
+                  @if (sort?.key === col.key) { <i class="arrow bi" [class.bi-caret-up-fill]="sort?.dir === 'asc'" [class.bi-caret-down-fill]="sort?.dir === 'desc'"></i> }
+                </button>
+                <span class="grip" role="separator" aria-orientation="vertical" (pointerdown)="resize($event, col)" (click)="$event.stopPropagation()"></span>
+              </div>
+            }
+          </div>
           @for (c of visibleCalls; track c.id) {
-            <button type="button" class="cols row" [class.sel]="selected === c" (click)="pick(c, $event)">
-              <span class="code" [class.bad]="c.status !== null && (c.status === 0 || c.status >= 400)">{{ c.status ?? '' }}</span>
-              <span class="m">{{ c.method }}</span>
-              <span class="ell" [title]="host(c)">{{ host(c) }}</span>
-              <span class="ell" [title]="c.url">{{ path(c) }}</span>
-              <span>{{ start(c) }}</span>
-              <span class="num">{{ c.ms === null ? '' : c.ms + ' ms' }}</span>
-              <span class="num">{{ size(c) }}</span>
-              <span>{{ c.status === null ? 'Pending' : c.status === 0 ? 'Failed' : 'Complete' }}</span>
+            <button type="button" class="cols call" [class.sel]="selected === c" [style.grid-template-columns]="grid" [style.min-width.px]="tableWidth"
+                    (click)="pick(c, $event)" (contextmenu)="openMenu(c, $event)">
+              <span data-col="code" class="code" [class.bad]="c.status !== null && (c.status === 0 || c.status >= 400)">{{ c.status ?? '' }}</span>
+              <span data-col="method" class="m">{{ c.method }}</span>
+              <span data-col="host" [title]="host(c)">{{ host(c) }}</span>
+              <span data-col="path" [title]="c.url">{{ path(c) }}</span>
+              <span data-col="start">{{ start(c) }}</span>
+              <span data-col="duration" class="num">{{ c.ms === null ? '' : c.ms + ' ms' }}</span>
+              <span data-col="size" class="num">{{ size(c) }}</span>
+              <span data-col="status">{{ c.status === null ? 'Pending' : c.status === 0 ? 'Failed' : 'Complete' }}</span>
             </button>
           }
           @if (!visibleCalls.length) {
@@ -150,6 +162,24 @@
     </div>
   }
 </div>
+
+@if (menu; as m) {
+  <!-- Charles' right-click menu on a request. Repeat, Breakpoints and Map Local are left out: they need the proxy Charles is. -->
+  <div class="ctx" role="menu" [style.left.px]="m.x" [style.top.px]="m.y" (click)="$event.stopPropagation()" (contextmenu)="$event.preventDefault()">
+    <button type="button" role="menuitem" (click)="act('url')">Copy URL</button>
+    <button type="button" role="menuitem" (click)="act('curl')">Copy cURL Request</button>
+    <button type="button" role="menuitem" (click)="act('cell')">Copy Cell Value</button>
+    <hr>
+    <button type="button" role="menuitem" [disabled]="!m.call.reqBody" (click)="act('saveReq')">Save Request…</button>
+    <button type="button" role="menuitem" [disabled]="!m.call.resBody" (click)="act('saveRes')">Save Response…</button>
+    @if (manifestOf(m.call)) { <button type="button" role="menuitem" (click)="act('manifest')">Open Manifest</button> }
+    <hr>
+    <button type="button" role="menuitem" [disabled]="!host(m.call)" [title]="'Show only ' + host(m.call)" (click)="act('focus')">Focus</button>
+    <button type="button" role="menuitem" [disabled]="!host(m.call)" [title]="'Hide ' + host(m.call)" (click)="act('ignore')">Ignore</button>
+    <hr>
+    <button type="button" role="menuitem" class="danger" (click)="act('delete')">Delete</button>
+  </div>
+}
 
 <ng-template #filterbar>
   <div class="filter">

@@ -1231,6 +1231,24 @@ one). **The button itself has not been clicked in the running app** — only the
   are masked line by line unless *Show tokens* is on, like the screen. File name `<app>_log_<time>.txt` /
   `<app>_network_<time>.txt`; the button is off while the tab is empty and the result shows beside it.
 
+**Network table: resize, sort, right-click (Charles' Sequence).** The logic is `network-table.ts` (specced); the
+header lives *inside* the `.rows` scroller (sticky), so it scrolls sideways with the rows when the columns are wider
+than the window.
+- **Resize:** drag the grip on a header's right edge (`resize()`). Every column has a pixel width and a minimum; a
+  trailing empty `1fr` track takes the spare room, so a border moves only its own column. Widths are per open
+  viewer, not saved.
+- **Sort:** click a header — ascending, descending, then back to arrival order (`nextSort()`); the arrow shows the
+  state. Numbers (Code, Duration, Size) sort as numbers with an empty cell first; text ignores case; ties keep arrival
+  order. **While a sort is on the list does not follow the newest request** (`flush`), since new rows land in the middle.
+- **Right-click a request** (`openMenu`, selects it first, as Charles does): Copy URL, Copy cURL Request, Copy Cell Value
+  (the column under the pointer, `data-col`), Save Request… / Save Response… (the body, masked unless *Show tokens*),
+  Open Manifest (when the response has one), **Focus** (puts the host in the filter box), **Ignore** (adds `-host`, the
+  filter's own "hide" syntax) and Delete. Not there: Repeat, Breakpoints, Map Local/Remote, No Caching — Charles is a
+  proxy, the viewer only reads what the TV reports. Menu closes on click, Escape, scroll, resize and other right-clicks.
+- The request rows are `.call`, **not `.row`**: Bootstrap's `.row` gives a −12 px side margin that cut the first column.
+- Not tried in the real app with a live TV's feed (checked 2026-12-18 in the browser with injected requests: sort,
+  resize, menu, Focus, Ignore); Save Request / Save Response and Delete are unclicked.
+
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
 `device`. While a phone is `unauthorized`, `PhoneApprovalComponent` pops up — the same message as
