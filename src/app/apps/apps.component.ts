@@ -188,9 +188,37 @@ export class AppsComponent implements OnInit, OnDestroy {
         await this.router.navigate(['/lg/logs'], {queryParams: {host, port: 9998, name: title, match: id}});
     }
 
-    inspectApp(): void {
-        if (!this.device) return;
-        openUrl(`http://${this.device.host}:9998`).then(noop);
+    /** App id being opened for Inspect: its button shows a spinner until DevTools is up. */
+    inspecting: string | null = null;
+
+    /**
+     * The TV's inspector (:9998) lists only apps that are running, so an app that is closed is
+     * launched first and given a few seconds to start before the inspector opens.
+     */
+    async inspectApp(id: string): Promise<void> {
+        const device = this.device;
+        if (!device || this.inspecting) return;
+        this.inspecting = id;
+        try {
+            // Unknown (null) counts as closed: launching an app that is already open only brings it forward.
+            if (await this.appManager.isRunning(device, id) !== true) {
+                await this.appManager.launch(device, id);
+                for (let i = 0; i < 10; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    if (await this.appManager.isRunning(device, id) !== false) break;
+                }
+            }
+            await openUrl(`http://${device.host}:9998`);
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to inspect app',
+                message: (e as Error).message,
+                error: e as Error,
+                positive: 'Close',
+            });
+        } finally {
+            this.inspecting = null;
+        }
     }
 
     async removePackage(pkg: RawPackageInfo): Promise<boolean> {
