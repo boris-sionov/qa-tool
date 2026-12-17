@@ -11,6 +11,6 @@
   } @else if (rows.length === 0) {
     <app-empty-state (add)="openPairing()"></app-empty-state>
   } @else {
-    <app-device-list [devices]="rows" [statuses]="statuses" (pick)="openRow($event)"></app-device-list>
+    <app-device-list [devices]="rows" [statuses]="statuses" [busy]="busyBtn" (pick)="openRow($event)" (check)="check($event)"></app-device-list>
   }
 </div>

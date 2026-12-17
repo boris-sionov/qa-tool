@@ -332,7 +332,7 @@ VIDAA, Android Phone). A Home tile heads the rail (it opens `/`); a shell passes
 
 The home page (`platform-selector/`) opens on an overview — what the tool does, in four lines, and the
 five logos to start from — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
-saved devices of Android TV, Samsung and LG (phones are plugged in, not saved; VIDAA has none). **Choose
+saved devices of Android TV, Samsung and LG, or the Apple TVs paired in Xcode (devicectl is asked when the stage opens; the dot is its `connected`). Phones are plugged in, not saved; VIDAA has none. **Choose
 a device** clears that platform's selection and opens its Apps page, which shows the device list — it
 never opens a device. A saved device on the stage is a button: it picks that device and opens its Apps.
 Each row carries a status dot (see Device Picker).
@@ -488,7 +488,7 @@ platform its own header or cards:
 - `<app-device-list>` (`shared/components/device-list/`): one compact row per saved device — status dot, name,
   address. **A click on a row opens the device** (`openDevice`: select it, go to `/<platform>/apps`, as the Home
   stage does). On hover a row shows Edit (the one `EditDeviceComponent` dialog), Disconnect and Delete; they never
-  open the device. Each hover button shows only when the page binds its output (Apple TV binds none: the
+  open the device. Each hover button shows only when the page binds its output (Apple TV binds only Check connection: the
   pairing is Xcode's). There is no inline editing (tried on 2026-12-03 and dropped: Edit stays the regular dialog).
   Without `[statuses]` the list probes each port (`ReachabilityService`), so the dot means
   "the port answers"; Android TV passes adb's states. Do not use it for picking (that is `<app-device-picker>`).
@@ -497,8 +497,8 @@ platform its own header or cards:
 connected to this TV?" with a verdict (`ok`, title, and why not), per platform, using each platform's own protocol rather
 than a port probe: LG runs `echo ok` over SSH (port check first, 10 s cap, key/passphrase refusals named), Samsung does
 the SDB CNXN handshake (`sdb.connect`; a refusal names the other programs that may hold the TV's one session), Android TV
-asks adb what it holds (`liveStates`) and never runs `adb connect`. It is on the Manage rows (hover, pulse icon, result in a
-dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the three Apps pages).
+asks adb what it holds (`liveStates`) and never runs `adb connect`, Apple TV asks devicectl for the TV's details (`atv_device_info`, which also wakes an idle TV). It is on the Manage rows (hover, pulse icon, result in a
+dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the four Apps pages).
 A check from a Manage row also sets that row's status dot (`DeviceListComponent.mark`, verdict `status`: green, hollow, or amber
 for Allow); it stays until the list's `statuses` change (a new scan) or the device set changes.
 LG and Samsung must connect to find out, so a successful LG check leaves its SSH session in the pool.
@@ -1287,7 +1287,7 @@ deep sleep, network logs.
 on a supervised device (`cfgutil install-profile` answers 625), and supervising erases the TV (Apple
 Configurator → Prepare). Postponed.
 
-The platform logo `assets/platform-logos/apple-tv.webp` is a placeholder until real artwork is supplied.
+The platform logo `assets/platform-logos/apple-tv.webp` is our own drawing (the Apple glyph and "tv" in white on a dark navy tile with a silver-blue rim, drawn to the size and corner radius of the other five, 2026-12-17), not official artwork; swap in the real file when one is supplied.
 
 ### VIDAA TV (Hisense)
 
