@@ -1,4 +1,4 @@
-import {ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild} from '@angular/core';
+import {ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild} from '@angular/core';
 import {ActivatedRoute} from '@angular/router';
 import {save as showSaveDialog} from '@tauri-apps/plugin-dialog';
 import {writeTextFile} from '@tauri-apps/plugin-fs';
@@ -15,11 +15,20 @@ import {
     VIEW_LABEL, viewsFor,
 } from './viewers';
 
+import {
+    cellText, Column, ColumnKey, COLUMNS, gridTemplate, hostOf, menuPosition, nextSort, pathOf, resizedWidth, sizeOf, sortCalls, Sort, startOf,
+} from './network-table';
+
 const KEEP = 20000;
 const KEEP_CALLS = 2000;
 const MAX_PENDING = 50000;
 const SHOWN = 1000;
 const LEVELS = 'VDIWEF';
+
+/** The right-click menu on a request: where it is drawn, the call it is for, and the column that was clicked. */
+interface RowMenu { x: number; y: number; call: NetworkCall; col: ColumnKey }
+const MENU_W = 230;
+const MENU_H = 330;
 
 interface Parsed { len: number; root: JsonNode | null; text: string; tokens?: Token[] }
 
@@ -72,6 +81,10 @@ export class LogViewerComponent implements OnInit, OnDestroy {
     collapse = false;
     visibleCalls: NetworkCall[] = [];
     hasCurlLines = false;
+    /** The columns with their widths, which the reader drags; and the header the list is sorted by, if any. */
+    columns: Column[] = COLUMNS.map(c => ({...c}));
+    sort: Sort | null = null;
+    menu: RowMenu | null = null;
 
     private tracker = new NetworkTracker();
     private pending: string[] = [];
@@ -172,10 +185,11 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         // Follow the newest line only when the reader is already at the bottom; otherwise leave the view alone.
         const el = this.scroller?.nativeElement;
         const atBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        const follow = atBottom && !(this.tab === 'network' && this.sort);
         this.refresh();
         this.cdr.detectChanges();
         const now = this.scroller?.nativeElement;
-        if (now && atBottom) now.scrollTop = now.scrollHeight;
+        if (now && follow) now.scrollTop = now.scrollHeight;
     }
 
     /** Keeps the newest KEEP_CALLS requests, and forgets what was parsed for the ones that go. */
@@ -194,7 +208,7 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         const min = LEVELS.indexOf(this.level);
         const shown = this.lines.filter(l => LEVELS.indexOf(l.level) >= min && matchesQuery(l.raw, q));
         this.visibleLines = (this.collapse ? collapseRepeats(shown) : shown).slice(-SHOWN);
-        this.visibleCalls = this.calls.filter(c => matchesQuery(`${c.method} ${c.url} ${c.status}`, q));
+        this.visibleCalls = sortCalls(this.calls.filter(c => matchesQuery(`${c.method} ${c.url} ${c.status}`, q)), this.sort);
     }
 
     views(c: NetworkCall, side: Side): View[] { return viewsFor(c, side); }
@@ -254,7 +268,7 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         if (i === null) return;
         event.preventDefault();
         this.selected = this.visibleCalls[i];
-        const row = this.scroller?.nativeElement.querySelectorAll<HTMLElement>('.row')[i];
+        const row = this.scroller?.nativeElement.querySelectorAll<HTMLElement>('.call')[i];
         row?.focus({preventScroll: true});
         row?.scrollIntoView({block: 'nearest'});
     }
@@ -319,23 +333,111 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         return !this.showSecrets && isSecretHeader(name) ? '••••' : value;
     }
 
-    private url(c: NetworkCall): URL | null {
-        try { return new URL(c.url); } catch { return null; }
+    host(c: NetworkCall): string { return hostOf(c); }
+    path(c: NetworkCall): string { return pathOf(c); }
+    start(c: NetworkCall): string { return startOf(c); }
+    size(c: NetworkCall): string { return sizeOf(c); }
+
+    get grid(): string { return gridTemplate(this.columns.map(c => c.width)); }
+    get tableWidth(): number { return this.columns.reduce((sum, c) => sum + c.width, 0); }
+
+    /** A click on a header: ascending, descending, then back to the order the requests came in. */
+    sortBy(key: ColumnKey): void {
+        this.sort = nextSort(this.sort, key);
+        this.refresh();
     }
 
-    host(c: NetworkCall): string { return this.url(c)?.host ?? ''; }
-
-    path(c: NetworkCall): string {
-        const u = this.url(c);
-        return u ? u.pathname + u.search : c.url;
+    ariaSort(key: ColumnKey): 'ascending' | 'descending' | 'none' {
+        return this.sort?.key !== key ? 'none' : this.sort.dir === 'asc' ? 'ascending' : 'descending';
     }
 
-    /** `HH:MM:SS` of the call, from logcat's `MM-DD HH:MM:SS.mmm`. */
-    start(c: NetworkCall): string { return c.time.split(' ')[1]?.split('.')[0] ?? c.time; }
+    /** Drags the right border of a column; the table gets wider or narrower and scrolls sideways when it must. */
+    resize(event: PointerEvent, col: Column): void {
+        event.preventDefault();
+        event.stopPropagation();
+        const x0 = event.clientX;
+        const w0 = col.width;
+        const move = (e: PointerEvent) => {
+            col.width = resizedWidth(w0, e.clientX - x0, col.min);
+            this.cdr.detectChanges();
+        };
+        const up = () => {
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', up);
+        };
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+    }
 
-    size(c: NetworkCall): string {
-        const n = c.resBody.length;
-        return !c.status ? '' : n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
+    /** Right-click on a request: selects it, as Charles does, and opens its menu at the pointer. */
+    openMenu(c: NetworkCall, event: MouseEvent): void {
+        event.preventDefault();
+        const col = ((event.target as HTMLElement).closest('[data-col]') as HTMLElement | null)?.dataset['col'] as ColumnKey | undefined;
+        this.selected = c;
+        const at = menuPosition(event.clientX, event.clientY, MENU_W, MENU_H, window.innerWidth, window.innerHeight);
+        this.menu = {...at, call: c, col: col ?? 'path'};
+    }
+
+    @HostListener('document:click')
+    @HostListener('document:keydown.escape')
+    @HostListener('window:blur')
+    @HostListener('window:resize')
+    closeMenu(): void { this.menu = null; }
+
+    /** A right-click anywhere else closes the menu; the request rows, which handle theirs, have already prevented the default. */
+    @HostListener('document:contextmenu', ['$event'])
+    closeMenuOnOtherRightClick(e: MouseEvent): void { if (!e.defaultPrevented) this.menu = null; }
+
+    /** Runs a menu entry and closes the menu. */
+    act(what: 'url' | 'curl' | 'cell' | 'saveReq' | 'saveRes' | 'focus' | 'ignore' | 'manifest' | 'delete'): void {
+        const m = this.menu;
+        this.menu = null;
+        if (!m) return;
+        const c = m.call;
+        switch (what) {
+            case 'url': this.copy(c.url, 'URL copied'); break;
+            case 'curl': this.copyCurl(c); break;
+            case 'cell': this.copy(cellText(c, m.col), 'Copied'); break;
+            case 'saveReq': this.saveBody(c, 'req'); break;
+            case 'saveRes': this.saveBody(c, 'res'); break;
+            case 'focus': this.search = this.host(c); this.refresh(); break;
+            case 'ignore': this.ignoreHost(c); break;
+            case 'manifest': this.openManifest(c); break;
+            case 'delete': this.remove(c); break;
+        }
+    }
+
+    /** Hides the call's host, with the same `-word` the filter box already understands. */
+    private ignoreHost(c: NetworkCall): void {
+        const host = this.host(c);
+        if (!host) return;
+        const word = `-${host}`;
+        if (!this.search.split(/\s+/).includes(word)) this.search = `${this.search} ${word}`.trim();
+        this.refresh();
+    }
+
+    /** Takes one request out of the list (and out of what Save log writes). */
+    private remove(c: NetworkCall): void {
+        this.calls = this.calls.filter(x => x !== c);
+        this.trees.delete(`${c.id}req`);
+        this.trees.delete(`${c.id}res`);
+        if (this.selected === c) this.selected = null;
+        this.refresh();
+    }
+
+    /** Save Request / Save Response: the body of the message, as it was logged, to a file the reader names. */
+    private async saveBody(c: NetworkCall, side: Side): Promise<void> {
+        const body = this.body(c, side);
+        const who = (this.host(c) || 'request').replace(/[^\w.-]+/g, '_');
+        try {
+            const path = await showSaveDialog({defaultPath: `${who}_${side === 'req' ? 'request' : 'response'}_${c.id}.txt`});
+            if (!path) return;
+            await writeTextFile(path, this.showSecrets ? body : body.split('\n').map(maskLine).join('\n'));
+            this.saved = `Saved to ${path}`;
+        } catch (e) {
+            this.saved = extractMessage(e, 'Could not save the file');
+        }
+        this.cdr.detectChanges();
     }
 
     /** Drags a splitter: the pointer's height inside `box` becomes that pane's share, kept between 15 and 80 percent. */

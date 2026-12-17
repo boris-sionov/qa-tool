@@ -33,19 +33,39 @@ $mono: ui-monospace, Menlo, monospace;
 
 .list { display: flex; flex-direction: column; min-height: 70px; border: 1px solid $line; border-radius: 12px; background: $panel; overflow: hidden; }
 .rows { flex: 1; overflow: auto; min-height: 0; }
-.cols { display: grid; align-items: center; gap: 10px; width: 100%; text-align: left; font-size: 12px; color: #fff;
-  grid-template-columns: 52px 56px minmax(120px, 0.7fr) minmax(160px, 2fr) 70px 74px 70px 74px;
-  white-space: nowrap;
-  padding: 0 12px; }
-.cols.head { color: $muted; font-weight: 600; height: 28px; border-bottom: 1px solid $line; background: rgba(255, 255, 255, 0.03); }
-.cols.row { height: 26px; border: 0; background: none; border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+// Column widths and the minimum table width are set from the component (the reader drags them).
+.cols { display: grid; align-items: center; gap: 0; width: 100%; text-align: left; font-size: 12px; color: #fff; padding: 0;
+  > * { min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+// Sticky, with a solid ground, so the rows slide under it.
+.cols.head { position: sticky; top: 0; z-index: 2; height: 28px; color: $muted; font-weight: 600; border-bottom: 1px solid $line; background: #16203A;
+  > * { padding: 0; overflow: visible; } }
+.th { position: relative; height: 100%; display: flex; border-right: 1px solid $faint;
+  &:last-child { border-right: 0; }
+  .hbtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left;
+    cursor: default; overflow: hidden; white-space: nowrap;
+    &:hover { background: $faint; color: #fff; } }
+  .lbl { overflow: hidden; text-overflow: ellipsis; }
+  .arrow { font-size: 9px; color: $primary; flex: none; }
+  &.num .hbtn { justify-content: flex-end; }
+  // The grip straddles the column's right border; it is wider than the line so it is easy to catch.
+  .grip { position: absolute; top: 0; right: -4px; width: 9px; height: 100%; z-index: 3; cursor: col-resize; }
+}
+.cols.call { height: 26px; border: 0; background: none; border-bottom: 1px solid rgba(255, 255, 255, 0.04);
   &:nth-child(even) { background: rgba(255, 255, 255, 0.025); }
   &.sel { background: rgba(91, 159, 245, 0.28); }
   .m { color: $primary; font-weight: 600; }
   .code.bad { color: #FF6B6B; }
-  .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .num { text-align: right; }
+
+// Charles' right-click menu: a small dark list at the pointer, hairline between groups.
+.ctx { position: fixed; z-index: 100; width: 230px; padding: 4px; border-radius: 10px; border: 1px solid $line; background: #1B2740; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  hr { border: 0; border-top: 1px solid $faint; margin: 4px 2px; }
+  button { display: block; width: 100%; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: #fff; font-size: 12px; text-align: left;
+    &:hover:not(:disabled) { background: $primary; }
+    &:disabled { color: rgba(255, 255, 255, 0.3); }
+    &.danger:hover:not(:disabled) { background: #FF6B6B; } }
+}
 
 .filter { display: flex; gap: 8px; align-items: center; padding: 4px 0 8px;
   label { color: $muted; font-size: 12px; }
