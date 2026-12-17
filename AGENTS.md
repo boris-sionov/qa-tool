@@ -1173,6 +1173,19 @@ is `type="dynamic"`, `minimumUpdatePeriod` PT16S, and carries `UTCTiming` `urn:m
 which Media3 logged once as `E DashMediaSource: Unsupported UTC timing scheme` (PREVIEW player, not the MAIN
 one). **The button itself has not been clicked in the running app** — only the helper is unit-tested.
 
+**Arrow keys and Save log (every platform's viewer, `LogViewerComponent`).** Checked in the running app on
+2026-12-17 (Samsung / LG).
+- **Up / Down move the selection** in the Network list to the previous / next request instead of scrolling it; Home /
+  End jump to the first / last (`nextRow()`, `viewers.ts`, specced; `onRowKey` on the `.rows` box). A click on a row
+  also focuses it (`pick()`): WebKit does not focus a button on click, so without that the keys never reach the list.
+  Rows keep their DOM node across the 250 ms refresh (`track c.id`), so the focus survives new requests.
+- **Save log** (filter bar, beside Show tokens) opens the save dialog (`plugin-dialog` + `plugin-fs`, as Collect logs
+  does) and writes **what the open tab lists, all of it, not only what the filter leaves**: on **Log** the log lines, on
+  **Network** every request as text (`callsToText()`: heading, then request and response as `rawText`). Network is
+  saved as requests because a web TV's feed has no curl lines in the log. Tokens (Cookie, Authorization, session ids)
+  are masked line by line unless *Show tokens* is on, like the screen. File name `<app>_log_<time>.txt` /
+  `<app>_network_<time>.txt`; the button is off while the tab is empty and the result shows beside it.
+
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
 `device`. While a phone is `unauthorized`, `PhoneApprovalComponent` pops up — the same message as
