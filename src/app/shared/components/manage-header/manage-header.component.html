@@ -8,10 +8,13 @@
       @if (busy === 'add') { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-plus-lg"></i> }
       <span>Add new device</span>
     </button>
+    @if (scan) {
     <button type="button" class="scan-btn" [disabled]="!!busy" (click)="action.emit('scan')">
       @if (busy === 'scan') { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-wifi"></i> }
       <span>Scan devices</span>
     </button>
+    }
+    @if (menu.length) {
     <div class="menu-wrap">
       <button type="button" class="more-btn" [class.warn]="menuWarn" title="More" aria-label="More actions" [disabled]="!!busy"
               (click)="open = !open">
@@ -31,5 +34,6 @@
         <span class="running"><app-spinner size="sm" tone="inherit"></app-spinner></span>
       }
     </div>
+    }
   </div>
 </header>

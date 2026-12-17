@@ -2128,6 +2128,16 @@ async fn tizen_press_key(args: TizenPressKeyArgs) -> Result<TizenPressKeyResult,
 pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
     Builder::new(name)
         .invoke_handler(tauri::generate_handler![
+            super::apple_tv::atv_list_devices,
+            super::apple_tv::atv_device_info,
+            super::apple_tv::atv_list_apps,
+            super::apple_tv::atv_launch,
+            super::apple_tv::atv_kill,
+            super::apple_tv::atv_uninstall,
+            super::apple_tv::atv_screenshot,
+            super::apple_tv::atv_log_start,
+            super::apple_tv::atv_log_finish,
+            super::apple_tv::atv_log_stop,
             tizen_connect,
             tizen_disconnect,
             tizen_disconnect_all,

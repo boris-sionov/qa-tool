@@ -9,6 +9,13 @@ $mono: ui-monospace, Menlo, monospace;
 .err { color: #FF6B6B; margin: 10px 0 0; }
 
 .live { display: flex; flex-direction: column; gap: 8px; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px;
+  label { display: flex; flex-direction: column; gap: 4px; color: #A8B8CC; font-size: 12px; }
+  .grow { flex: 1 1 240px; }
+  select, input { height: 36px; padding: 0 10px; color: #FFFFFF; font-size: 13px; border-radius: 10px;
+    border: 1px solid rgba(91, 159, 245, 0.25); background: rgba(15, 23, 43, 0.72);
+    &:focus { outline: none; border-color: #5B9FF5; } }
+}
 .status { color: #4ADE80; font-size: 13px; }
 .raw { height: 52vh; overflow: auto; padding: 8px 12px; border: 1px solid rgba(91, 159, 245, 0.2); border-radius: 12px;
   background: rgba(15, 23, 43, 0.72); font: 11.5px/1.5 $mono; color: #E8EEF6;

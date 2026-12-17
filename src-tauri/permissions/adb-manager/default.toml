@@ -1,6 +1,16 @@
 [default]
 description = "Default permissions for the ADB manager plugin"
 permissions = [
+  "allow-atv-list-devices",
+  "allow-atv-device-info",
+  "allow-atv-list-apps",
+  "allow-atv-launch",
+  "allow-atv-kill",
+  "allow-atv-uninstall",
+  "allow-atv-screenshot",
+  "allow-atv-log-start",
+  "allow-atv-log-finish",
+  "allow-atv-log-stop",
   "allow-adb-list-devices",
   "allow-adb-connect",
   "allow-adb-disconnect",

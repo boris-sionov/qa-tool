@@ -323,7 +323,8 @@ Keep them as they are.
 
 ### Home Page And Platform Rail
 
-`shared/platforms.ts` lists the five platforms (name, logo, route); Lite drops Android Phone. The app has
+`shared/platforms.ts` lists the six platforms (name, logo, route); Lite drops Android Phone, and only a Mac
+shows Apple TV (`availablePlatforms(os, minimal)`; its route exists only on a Mac too). The app has
 one accent colour (`#5B9FF5`) — platforms are told apart by their logos, not by colour.
 `PlatformRailComponent` is the column of their logos (`assets/platform-logos/*.webp`, 512 px,
 transparent), used by the home page and beside every platform shell (Android TV, LG, Samsung,
@@ -331,7 +332,7 @@ VIDAA, Android Phone). A Home tile heads the rail (it opens `/`); a shell passes
 
 The home page (`platform-selector/`) opens on an overview — what the tool does, in four lines, and the
 five logos to start from — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
-saved devices of Android TV, Samsung and LG (phones are plugged in, not saved; VIDAA has none). **Choose
+saved devices of Android TV, Samsung and LG, or the Apple TVs paired in Xcode (devicectl is asked when the stage opens; the dot is its `connected`). Phones are plugged in, not saved; VIDAA has none. **Choose
 a device** clears that platform's selection and opens its Apps page, which shows the device list — it
 never opens a device. A saved device on the stage is a button: it picks that device and opens its Apps.
 Each row carries a status dot (see Device Picker).
@@ -390,6 +391,7 @@ import `SpinnerComponent`; modules get it through `SharedModule`.
 /tizen              → TizenModule      (lazy)
 /vidaa              → VidaaModule      (lazy)
 /android-phone      → AndroidPhoneModule (lazy) — phone list, then /android-phone/<serial> for its apps
+/apple-tv           → AppleTvModule      (lazy, Mac only) — apps / info / devices
 ```
 
 Each platform module owns its own `devices/`, `apps/`, and `info/` sub-routes — except VIDAA,
@@ -408,7 +410,7 @@ Android TV, LG, Samsung, VIDAA and Android Phone share one shape:
 
 The filter only narrows what is drawn (`shown` / `shownApps`); anything that works on the whole list,
 like Tizen's version fetch, still reads the full one. Platform order everywhere (chips and home
-cards): Android TV, LG, Samsung, VIDAA, Android Phone.
+cards): Android TV, LG, Samsung, VIDAA, Android Phone, Apple TV.
 
 ### DeviceProvider Interface
 
@@ -484,10 +486,12 @@ platform its own header or cards:
   **Add new device**, **Scan devices** beside it, and a **⋯ menu** (`[menu]` items `{key,label,icon,danger?,warn?,disabled?}`)
   for the rest (Samsung Requirements and Disconnect all; Android and LG Disconnect all and Delete all). It only
   emits `action` with a key; the page's `act(key)` does the work and `[busy]` says which key shows its spinner.
+  `[scan]="false"` drops Scan devices, and an empty `[menu]` drops the ⋯ button (Apple TV has neither).
 - `<app-device-list>` (`shared/components/device-list/`): one compact row per saved device — status dot, name,
   address. **A click on a row opens the device** (`openDevice`: select it, go to `/<platform>/apps`, as the Home
   stage does). On hover a row shows Edit (the one `EditDeviceComponent` dialog), Disconnect and Delete; they never
-  open the device. There is no inline editing (tried on 2026-12-03 and dropped: Edit stays the regular dialog).
+  open the device. Each hover button shows only when the page binds its output (Apple TV binds only Check connection: the
+  pairing is Xcode's). There is no inline editing (tried on 2026-12-03 and dropped: Edit stays the regular dialog).
   Without `[statuses]` the list probes each port (`ReachabilityService`), so the dot means
   "the port answers"; Android TV passes adb's states. Do not use it for picking (that is `<app-device-picker>`).
 
@@ -495,8 +499,8 @@ platform its own header or cards:
 connected to this TV?" with a verdict (`ok`, title, and why not), per platform, using each platform's own protocol rather
 than a port probe: LG runs `echo ok` over SSH (port check first, 10 s cap, key/passphrase refusals named), Samsung does
 the SDB CNXN handshake (`sdb.connect`; a refusal names the other programs that may hold the TV's one session), Android TV
-asks adb what it holds (`liveStates`) and never runs `adb connect`. It is on the Manage rows (hover, pulse icon, result in a
-dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the three Apps pages).
+asks adb what it holds (`liveStates`) and never runs `adb connect`, Apple TV asks devicectl for the TV's details (`atv_device_info`, which also wakes an idle TV). It is on the Manage rows (hover, pulse icon, result in a
+dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the four Apps pages).
 A check from a Manage row also sets that row's status dot (`DeviceListComponent.mark`, verdict `status`: green, hollow, or amber
 for Allow); it stays until the list's `statuses` change (a new scan) or the device set changes.
 LG and Samsung must connect to find out, so a successful LG check leaves its SSH session in the pool.
@@ -1262,6 +1266,58 @@ list already fetched, so two PreProd builds are as distinguishable in our list a
 | Tizen | `icon.png` inside the WGT, before signing | drawn, `PREPROD-1.26.0` | during install |
 | Android TV | nowhere on the device — our app list only | bundled PNG per environment | n/a (the APK's banner is baked in) |
 
+### Apple TV (Xcode `devicectl`)
+
+**Mac only, and Xcode must be installed.** Everything goes through `xcrun devicectl` (Xcode 699.4 checked),
+from `plugins/apple_tv.rs` (commands `atv_*` on `adb-manager`); no new crate, no bundled tool. On Windows
+and Linux the platform is hidden. Without Xcode every command answers "Apple TV needs Xcode. Install it
+from the App Store, open it once, then try again." Xcode does not have to be open while QA Tool runs
+(**not proven** — Xcode was open during every check).
+
+**Builds come from TestFlight**, so there is no Install button: the Apps toolbar has **Open TestFlight**
+(launches `com.apple.TestFlight` on the TV) beside **Collect logs** and **Screenshot**. There is no screen
+recording (built, then removed on 2026-12-17 at QA's request).
+
+Test TV **gen4**: `Apple TV 4K (4th generation)`, `AppleTV18,1` (A3593), tvOS 27.3 (24K312), on Ethernet.
+Checked 2026-12-17:
+
+| What | Command | Result |
+|---|---|---|
+| Device list | `devicectl list devices -j <file>` | ✅ entries with `deviceType: appleTV` that are not `reality: simulated`; `tunnelState: connected` = reachable. Polled every 5 s while the section is open (a tick is skipped while the previous call, up to 30 s, is still running). **An idle TV drops its tunnel** (`disconnected`, and `reality` / `marketingName` are then missing), and any devicectl call to it brings it back within seconds — so the Apps and Info pages always try, say "isn't reachable" only when the call fails, and refresh the list when it works |
+| Details | `device info details` | ✅ name, model, tvOS + build, serial, UDID, developer mode |
+| Apps | `device info apps --include-all-apps` | ✅ only `removable: true` are shown (the user's apps). **Without `--include-all-apps` only 2 come back** |
+| Launch | `device process launch --terminate-existing <bundleId>` | ✅ ~0.5 s |
+| Kill | `device info processes` → pid → `device process terminate --pid --wait-timeout 5`, then `--kill --wait` on error 10015 (still running); error 10014 (already gone) counts as done | ✅ 3 of 3 on gen4. A bare `terminate` only sends SIGTERM and returns: FreeTV was once still running 2 s later. Prod and UAT FreeTV both run as `FreeTV.app/FreeTV`, so the pid is found by the **full bundle path**, skipping `/PlugIns/` (app extensions) |
+| Screenshot | `device capture screenshot --destination x.png` | ✅ 4K **HDR 16-bit, ~29 MB**, so it is turned into a 1080p JPEG (`sips … -Z 1920`, ~0.2 MB) in Downloads, `<name>_screenshot_<YYYY-MM-DD_HH-MM-SS>.jpg`. The first capture after pairing can fail (`CoreDeviceError 25004`): retried once. The Settings pairing screen captures black |
+| Collect logs | Instruments: `xcrun xctrace record --device <udid> --template Logging --all-processes --output x.trace`, stopped with SIGINT, then `xctrace export --xpath '…table[@schema="os-log"]'` → text, **streamed**: `export_log` reads the export's stdout in chunks, cuts it into `<row>…</row>` (`drain_rows`, on bytes) and writes the file itself, so a long session is never held in memory or sent through the IPC (cap 10 min) | ✅ on gen4: 8 s → 6,948 lines, 794 from FreeTV. Starts in ~2 s (the very first run on a TV took over a minute), saves in ~1 s. The shared Collect logs dialog in its recording mode (`LogSource.finish(path, filter)`): no live lines; it shows **Starting…** (buttons off) until `atv_log_start` answers, then *Recording*; the file is written when QA presses *I finished testing*; it starts empty, so nothing older is kept. **The recording takes every process on the TV, so the file is filtered when it is saved** (`LogFilter`, `atv_log_finish(path, filter)` → `{kept, total}`, told to QA afterwards): **From** FreeTV only (default; both builds are the process `FreeTV`, named from the bundle folder by `atvProcessName`) / My apps / Everything, **Show** Everything / Network / Requests only (`ATV_LOG_VIEWS`, topics = starts of `<subsystem>:<category>`, `LogFilter.topics`), **Level** everything / no Debug or Info / Error and Fault only, **Contains** any text. **Network lines exist but carry no URLs** (checked on gen4, 2026-12-17, a 30 s recording with FreeTV launched: 3,696 FreeTV lines, 1,652 of them CFNetwork / `com.apple.network`): `com.apple.CFNetwork:Summary` is one line per request (`summary for task success {response_status=200, protocol="h2", domain_lookup_duration_ms, connect_duration_ms, secure_connection_duration_ms, request_bytes, response_bytes}`; also `summary for redirection` with its 302, and `summary for unused connection`), 91 of them here; `com.apple.network` is connection, TLS (`boringssl`) and DNS detail. A host is `Hostname#<hash>:443` or `<private>`, never a name, and there are no paths, headers or bodies, so *which endpoint* needs a proxy (Charles; not possible on an unsupervised TV, see below). Real-trace check: `ATV_TRACE=x.trace cargo test -p qa-tool export_network_from_a_real_trace -- --ignored --nocapture`. `xctrace export` cannot filter rows itself: its XPath matched nothing by process (checked 2026-12-17), because the XML writes a process in full only the first time and refers back with `ref="…"` after. `parse_oslog`'s regexes were once compiled on every call — 1.9 ms a row, 13 s for 7,000 lines and 131 s for 70,000 (release build); compiled once (`LazyLock`) it is 0.36 s and 3.6 s. A recording still running when the app exits is killed and its trace deleted (`RunEvent::Exit`, `discard_recording_now`). Lines read `<time since start> <process (pid)> [<subsystem>:<category>] <<type>> <message>`; `<private>` values stay hidden. Apple Configurator's `cfgutil syslog` was tried first and dropped: it lost a TV paired through Xcode's Device Hub and could not pair it again |
+| Remove | `device uninstall app <bundleId>` | **not tried** on a TV. The page reloads the list after it and, if the app is still there, says to delete it on the TV |
+| App icons | `device info appIcon -d <udid> --app-bundle-id <id> --destination x.png` | ✅ gives the app's real icon (UAT FreeTV: a **1280×768 landscape** PNG, 0.47 MB, 2026-12-17), so it would need cropping for the square row frame — **not used yet**. `cfgutil get-app-icon` failed for every app. The rows still use the Android TV badged icons for FreeTV (unmarked = prod = store icon) and the brand icons for the rest |
+
+**Pairing is Xcode's** (Manage → Add new device shows these steps and closes itself when the TV appears):
+1. On the TV: Settings → Remotes and Devices → **Remote App and Devices** — the TV only advertises for
+   pairing while this screen is open.
+2. Xcode → Devices (⇧⌘2) → the TV → **Pair** → type the code the TV shows.
+3. On the TV: Settings → Privacy & Security → **Developer Mode** → On (the TV restarts).
+
+Apple Configurator's pairing is separate: `devicectl` does not see a TV paired only there.
+
+**Configuration profiles go in with `devicectl`, signed** (checked on gen4, unsupervised, 2026-12-17):
+`security cms -S -N "<Apple Development identity>" -i x.mobileconfig -o signed.mobileconfig`, then
+`xcrun devicectl device profile install -d <udid> --type configuration signed.mobileconfig`. An unsigned
+file is refused ("CMS/PKCS#7 envelope is invalid", error 22104). The profile is only *transferred*: QA
+approves it on the TV in Settings. A profile with a Global HTTP Proxy payload was transferred and then
+never appeared on the unsupervised TV; the same Charles root certificate alone installed. Check with
+`devicectl device profile list -d <udid> --type configuration`.
+
+**Not tried:** the Collect logs dialog's filter controls by hand in the running app, a recording longer than a few minutes (how long `xctrace export` takes on a big trace is unmeasured), Remove, `devicectl manage pair` (pairing from a terminal), a second Apple TV, a TV in
+deep sleep, network logs.
+
+**Network logs (Charles) are not possible on an unsupervised TV.** A Global HTTP Proxy profile installs only
+on a supervised device (`cfgutil install-profile` answers 625), and supervising erases the TV (Apple
+Configurator → Prepare). Postponed.
+
+The platform logo `assets/platform-logos/apple-tv.webp` is our own drawing (the Apple glyph and "tv" in white on a dark navy tile with a silver-blue rim, drawn to the size and corner radius of the other five, 2026-12-17), not official artwork; swap in the real file when one is supplied.
+
 ### VIDAA TV (Hisense)
 
 Install, list, Launch, Close and Remove work, and were verified on our U9 test set on 2026-10-06.
@@ -1439,6 +1495,7 @@ smooth transitions.
 | LG WebOS | ✅ Working — install, launch, kill, inspect, stress test | SSH + Luna API |
 | VIDAA (Hisense) | ✅ Working — install, launch, close, remove (no logs / inspect yet) | VIDAA DevKit relay (WebSocket) |
 | Android Phone | ✅ USB phones: FreeTV + Mizrahi apps — install, launch, kill, remove, logcat, scrcpy mirror | ADB over USB |
+| Apple TV | ✅ Mac only — list, launch, kill, screenshot, open TestFlight, device info, collect logs (Instruments; checked on gen4 from the backend, not yet through the app; remove untried; no install) | Xcode `devicectl` |
 
 ---
 
