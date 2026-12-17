@@ -71,6 +71,8 @@ pub fn run() {
                         app.state::<DeviceManager>().set_conf_dir(conf_dir.clone());
                     }
                 }
+                // A log recording still running when the app closes would outlive it.
+                RunEvent::Exit => plugins::apple_tv::discard_recording_now(),
                 _ => {}
             });
             return Ok(());

@@ -6,7 +6,7 @@ import {TizenStateService} from '../../../tizen/tizen-state.service';
 import {extractMessage} from '../../../core/utils/error.utils';
 import {ExternalLinkDirective} from '../../directives';
 import {FixGuide, fixGuidesFor, osLabel} from './tizen-fix-guides';
-import {changedChecks, loadSavedCheck, saveCheck} from './saved-check';
+import {allInstalled, changedChecks, loadSavedCheck, saveCheck, saveReady} from './saved-check';
 import {SpinnerComponent} from '../spinner/spinner.component';
 
 /**
@@ -65,6 +65,7 @@ export class TizenPrerequisitesComponent implements OnInit {
             const result = await this.sdb.checkPrerequisites(this.state.getStudioPath());
             this.changes = changedChecks(loadSavedCheck()?.result ?? null, result);
             this.show(result, saveCheck(result).at);
+            saveReady(allInstalled(result));
         } catch (e) {
             this.error = extractMessage(e, 'Could not run the checks');
         } finally {

@@ -1,5 +1,9 @@
 # Apple TV Platform — Design
 
+> **Changed later on 2026-12-17:** screen recording was removed at QA's request and replaced by
+> **Collect logs** (Instruments' Logging template via `xctrace`, in the shared Collect logs dialog). The
+> recording parts below are history; AGENTS.md has the current state.
+
 Date: 2026-12-17. Status: draft for approval.
 
 ## Intent

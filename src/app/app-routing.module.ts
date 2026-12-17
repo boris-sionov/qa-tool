@@ -3,6 +3,7 @@ import {AppConfig} from '../environments/environment';
 import {RouterModule, Routes} from '@angular/router';
 import {LgComponent} from './lg/lg.component';
 import {LogViewerComponent} from './shared/components/log-viewer/log-viewer.component';
+import {IS_MAC} from './shared/platforms';
 
 const routes: Routes = [
     {
@@ -37,6 +38,11 @@ const routes: Routes = [
         path: 'android-phone',
         loadChildren: () => import('./android-phone/android-phone.module').then(m => m.AndroidPhoneModule),
     }]),
+    // Apple TV needs Xcode, so only a Mac has it.
+    ...(IS_MAC ? [{
+        path: 'apple-tv',
+        loadChildren: () => import('./apple-tv/apple-tv.module').then(m => m.AppleTvModule),
+    }] : []),
 {path: '**', redirectTo: ''},
 ];
 

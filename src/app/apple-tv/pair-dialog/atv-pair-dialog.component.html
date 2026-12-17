@@ -1,0 +1,15 @@
+<div class="approval">
+  <div class="approval-icon"><i class="bi bi-tv"></i></div>
+  <h4 class="approval-title">Pair an Apple TV</h4>
+  <ol class="pair-steps">
+    <li>On the TV: <strong>Settings → Remotes and Devices → Remote App and Devices</strong>. Stay on that screen.</li>
+    <li>On the Mac: open <strong>Xcode</strong> → its device window (<strong>⇧⌘2</strong>) → pick the TV → <strong>Pair</strong>.</li>
+    <li>Type the code the TV shows.</li>
+    <li>On the TV: <strong>Settings → Privacy &amp; Security → Developer Mode</strong> → On. The TV restarts.</li>
+  </ol>
+  <div class="approval-status">
+    <app-spinner size="sm"></app-spinner>
+    <span>Waiting for the TV to show up…</span>
+  </div>
+  <button class="approval-btn" type="button" (click)="modal.dismiss()">Close</button>
+</div>
