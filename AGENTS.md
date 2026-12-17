@@ -331,7 +331,7 @@ transparent), used by the home page and beside every platform shell (Android TV,
 VIDAA, Android Phone). A Home tile heads the rail (it opens `/`); a shell passes `active` and `compact` (smaller tiles).
 
 The home page (`platform-selector/`) opens on an overview — what the tool does, in four lines, and the
-five logos to start from — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
+platform logos to start from (five, six on a Mac) — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
 saved devices of Android TV, Samsung and LG, or the Apple TVs paired in Xcode (devicectl is asked when the stage opens; the dot is its `connected`). Phones are plugged in, not saved; VIDAA has none. **Choose
 a device** clears that platform's selection and opens its Apps page, which shows the device list — it
 never opens a device. A saved device on the stage is a button: it picks that device and opens its Apps.
@@ -1170,6 +1170,16 @@ gone, with `RemoteShellService`, `RemoteLogService`, the `remote-shell` and `lg-
 (`AppsRepoService`, channel / details dialogs) and the xterm packages. The Homebrew Channel *install
 path* stays (`installByPath`, `getHbChannelConfig`, `hbchannel-remove`). Get any of it back from git
 history.
+
+#### Inspect Opens The App First
+
+`AppsComponent.inspectApp(id)` (the row's **Inspect**) opens the TV's own inspector at `http://<tv>:9998`,
+which lists only apps that are *running*. So a closed app used to show nothing there. Now Inspect asks
+`AppManagerService.isRunning()` (`luna://com.webos.applicationManager/running`; `null` when the TV does
+not answer), launches the app unless it is known to be running, then polls up to 10 s for it to appear
+before opening the inspector. The button shows **Opening** meanwhile. Launching an already open app only
+brings it forward, so an unknown answer counts as closed. **Not yet tried on a real LG TV** — the `running`
+method and its `running: [{id}]` answer are from the webOS API, not observed here.
 
 #### Environment Icons After Install
 `AppManagerService.applyEnvironmentIcons()` runs as the last install step and overwrites the

@@ -352,6 +352,20 @@ export class AppManagerService {
         }, true);
     }
 
+    /**
+     * Whether the app is open on the TV right now; `null` when the TV can't say (an older webOS
+     * without the `running` method), so the caller decides what to assume.
+     */
+    async isRunning(device: Device, appId: string): Promise<boolean | null> {
+        try {
+            const resp = await this.luna.call(device, 'luna://com.webos.applicationManager/running', {subscribe: false}, true);
+            const running = resp['running'] as {id?: string}[] | undefined;
+            return Array.isArray(running) ? running.some(app => app.id === appId) : null;
+        } catch {
+            return null;
+        }
+    }
+
     async close(device: Device, appId: string): Promise<void> {
         await this.luna.call(device, 'luna://com.webos.applicationManager/dev/closeByAppId', {id: appId}, true)
             .catch(e => {
