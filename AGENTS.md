@@ -802,8 +802,18 @@ resolves the profile per install instead:
 DUID comparison is containment-based (`0 duid` can echo more than the bare id) and case-insensitive.
 
 #### Stress Test / CDP
-- Launch via `sdb.debug(serial, tizenId)` — launches the app AND returns the CDP port. Never call
-  `debug()` again after waiting — it restarts the app.
+- Launch via `sdb.debug(serial, tizenId)` — launches the app AND returns the CDP port.
+- **`sdb.debug` (Inspect, and anything else that asks for the port) restarts the app only when it has
+  to.** A Tizen app has a DevTools port only if it was *launched* with `0 debug`; the TV never repeats
+  the port (`0 debug` / `0 was_debug` on a running app print nothing) and an app opened normally has no
+  DevTools target at all (checked on a real TV, 2026-12-17; port 7014 on the TV is a blank system page,
+  not the app). So the first call on an app that was opened normally kills and relaunches it in debug
+  mode. `tizen_debug` remembers that port per TV and app (`DEBUG_PORTS`) and, next time, asks
+  `http://<tv>:<port>/json` whether it still answers; if so it returns the same port with **no restart**
+  (19 ms, same page id, while a live channel was playing — `live_debug_reuse`, an ignored test). A closed
+  port, a killed or normally relaunched app, or a port number taken by another app falls back to
+  kill + `0 debug`. LG has no such limit: its Inspect only opens the TV's always-on `:9998` inspector,
+  which lists every running dev app.
 - Tizen's `/json` returns `ws://localhost:PORT/...` — rewrite `localhost` to the actual TV IP before
   connecting the WebSocket.
 - Verification selector: `h1.metadata__title`.

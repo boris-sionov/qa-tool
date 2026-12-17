@@ -1108,8 +1108,68 @@ pub(crate) async fn tizen_launch(serial: String, app_id: String) -> Result<Strin
         .or_else(|_| tizen_run_shell(&serial, &format!("0 was_execute {app_id}")))
 }
 
+// ── Debug ports we already opened ────────────────────────────────────────────
+
+/// DevTools ports of apps we launched with `0 debug`, keyed by TV address and app id.
+///
+/// A Tizen app has a DevTools port only when it was *launched* in debug mode, and the TV does not
+/// repeat it: `0 debug <id>` on an app that is already running answers nothing at all, and a normally
+/// launched app has none (checked on a real TV, 2026-12-17: no DevTools target appears, and a second
+/// `0 debug` / `0 was_debug` prints nothing). So the port from our own debug launch is the only
+/// chance to attach without restarting the app — we keep it and ask the port itself whether the
+/// app is still there before using it.
+static DEBUG_PORTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u16>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn debug_key(serial: &str, app_id: &str) -> String {
+    format!("{}|{app_id}", sdb_serial(serial))
+}
+
+fn remembered_debug_port(serial: &str, app_id: &str) -> Option<u16> {
+    DEBUG_PORTS.lock().ok()?.get(&debug_key(serial, app_id)).copied()
+}
+
+fn forget_debug_port(serial: &str, app_id: &str) {
+    if let Ok(mut ports) = DEBUG_PORTS.lock() {
+        ports.remove(&debug_key(serial, app_id));
+    }
+}
+
+/// Keeps `port` for this app. The port number of an app that has died can be handed to the next app
+/// debugged on that TV, so any other app of the same TV still holding it is dropped.
+fn remember_debug_port(serial: &str, app_id: &str, port: u16) {
+    let key = debug_key(serial, app_id);
+    let tv_prefix = format!("{}|", sdb_serial(serial));
+    if let Ok(mut ports) = DEBUG_PORTS.lock() {
+        ports.retain(|k, p| *p != port || !k.starts_with(&tv_prefix));
+        ports.insert(key, port);
+    }
+}
+
+/// Does a DevTools `/json` answer list at least one page we can attach to?
+fn has_debug_target(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .map(|targets| targets.iter().any(|t| t.get("webSocketDebuggerUrl").and_then(|u| u.as_str()).is_some()))
+        .unwrap_or(false)
+}
+
+/// Is a DevTools page still served on `host:port`? A closed port, a timeout or anything that is not
+/// a target list counts as gone — the caller then launches the app in debug mode as before.
+async fn debug_port_alive(host: &str, port: u16) -> bool {
+    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(2)).no_proxy().build() else {
+        return false;
+    };
+    match client.get(format!("http://{host}:{port}/json")).send().await {
+        Ok(resp) if resp.status().is_success() => resp.text().await.map(|b| has_debug_target(&b)).unwrap_or(false),
+        _ => false,
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn tizen_kill(serial: String, app_id: String) -> Result<String, Error> {
+    forget_debug_port(&serial, &app_id);
     for cmd in [
         format!("0 was_kill {app_id}"),
         format!("0 execute 0 kill {app_id}"),
@@ -1129,6 +1189,17 @@ pub(crate) async fn tizen_debug(
     app_id: String,
     #[allow(non_snake_case)] runtimeId: Option<String>,
 ) -> Result<u16, Error> {
+    // Already running in debug mode (an earlier Inspect or Logs): attach to its port, no restart.
+    if let Some(port) = remembered_debug_port(&serial, &app_id) {
+        let host = sdb_serial(&serial);
+        let host = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h);
+        if debug_port_alive(host, port).await {
+            log::info!("[Tizen] {app_id}: debug port {port} still answers — reusing it, app not restarted");
+            return Ok(port);
+        }
+        forget_debug_port(&serial, &app_id);
+    }
+
     let launch_id = runtimeId.as_deref().unwrap_or(&app_id).to_owned();
     let _ = tizen_kill(serial.clone(), launch_id).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1240,11 +1311,12 @@ pub(crate) async fn tizen_debug(
         .and_then(|c| c.get(1))
         .and_then(|m| m.as_str().parse::<u16>().ok())
     {
+        remember_debug_port(&serial, &app_id, port);
         return Ok(port);
     }
 
     let fallback = regex::Regex::new(r"\b(\d{4,5})\b").unwrap();
-    fallback
+    let port = fallback
         .captures(&out)
         .and_then(|c| c.get(1))
         .and_then(|m| m.as_str().parse::<u16>().ok())
@@ -1253,7 +1325,9 @@ pub(crate) async fn tizen_debug(
                 "Could not parse debug port.\nRaw output:\n{out}\nAttempts:\n{}",
                 errors.join("\n")
             ))
-        })
+        })?;
+    remember_debug_port(&serial, &app_id, port);
+    Ok(port)
 }
 
 /// `0 getduid` is the one that answers on current Tizen TVs — the others are
@@ -2618,5 +2692,93 @@ mod acl_tests {
             Vec::<String>::new(),
             "permitted but no longer registered — stale entries in default.toml"
         );
+    }
+}
+
+#[cfg(test)]
+mod debug_port_tests {
+    use super::*;
+
+    const TARGETS: &str = r#"[ {"id":"1A8B","title":"Free TV preprod","type":"page","webSocketDebuggerUrl":"ws://192.168.50.55:34131/devtools/page/1A8B"} ]"#;
+
+    #[test]
+    fn a_target_list_with_a_page_is_alive() {
+        assert!(has_debug_target(TARGETS));
+    }
+
+    #[test]
+    fn anything_else_is_gone() {
+        assert!(!has_debug_target("[]"));
+        assert!(!has_debug_target(r#"[{"id":"x"}]"#));
+        assert!(!has_debug_target("<html>not devtools</html>"));
+        assert!(!has_debug_target(""));
+    }
+
+    #[test]
+    fn remembers_per_tv_and_app_and_forgets() {
+        remember_debug_port("10.0.0.1", "a.One", 40001);
+        assert_eq!(remembered_debug_port("10.0.0.1", "a.One"), Some(40001));
+        // the bare address and `ip:26101` are the same TV
+        assert_eq!(remembered_debug_port("10.0.0.1:26101", "a.One"), Some(40001));
+        assert_eq!(remembered_debug_port("10.0.0.2", "a.One"), None);
+        forget_debug_port("10.0.0.1:26101", "a.One");
+        assert_eq!(remembered_debug_port("10.0.0.1", "a.One"), None);
+    }
+
+    #[test]
+    fn a_reused_port_number_drops_the_app_that_held_it() {
+        remember_debug_port("10.0.0.3", "a.Old", 40002);
+        remember_debug_port("10.0.0.3", "a.New", 40002);
+        assert_eq!(remembered_debug_port("10.0.0.3", "a.Old"), None);
+        assert_eq!(remembered_debug_port("10.0.0.3", "a.New"), Some(40002));
+        // another TV with the same port number is unaffected
+        remember_debug_port("10.0.0.4", "a.Old", 40002);
+        assert_eq!(remembered_debug_port("10.0.0.3", "a.New"), Some(40002));
+    }
+
+    /// Against a real TV whose app was already started in debug mode:
+    /// `TIZEN_TV=192.168.50.55 TIZEN_APP=kY6012WvBv.FreeTVpreprod TIZEN_DEBUG_PORT=34131 \
+    ///  cargo test -p qa-tool live_debug_reuse -- --ignored --nocapture`
+    /// Passes when `tizen_debug` hands back that port and the page behind it is the same one
+    /// (same target id), i.e. nothing was killed or relaunched.
+    #[tokio::test]
+    #[ignore]
+    async fn live_debug_reuse() {
+        let tv = std::env::var("TIZEN_TV").expect("TIZEN_TV");
+        let app = std::env::var("TIZEN_APP").expect("TIZEN_APP");
+        let port: u16 = std::env::var("TIZEN_DEBUG_PORT").expect("TIZEN_DEBUG_PORT").parse().unwrap();
+        let target_id = |body: String| {
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()[0]["id"].as_str().unwrap().to_owned()
+        };
+        let url = format!("http://{tv}:{port}/json");
+        let before = target_id(reqwest::get(&url).await.unwrap().text().await.unwrap());
+
+        remember_debug_port(&tv, &app, port);
+        let started = Instant::now();
+        let got = tizen_debug(tv.clone(), app.clone(), None).await.unwrap();
+        let took = started.elapsed();
+
+        let after = target_id(reqwest::get(&url).await.unwrap().text().await.unwrap());
+        println!("port {got}, took {took:?}, page {before} -> {after}");
+        assert_eq!(got, port);
+        assert_eq!(before, after, "the page was replaced: the app restarted");
+        assert!(took < Duration::from_secs(2), "a restart takes longer than a probe");
+    }
+
+    #[tokio::test]
+    async fn probe_follows_what_the_port_answers() {
+        use httptest::{matchers::request, responders::status_code, Expectation, Server};
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/json"))
+                .respond_with(status_code(200).body(TARGETS)),
+        );
+        let addr = server.addr();
+        // httptest may bind IPv6 loopback; a URL needs it in brackets
+        let host = if addr.is_ipv6() { format!("[{}]", addr.ip()) } else { addr.ip().to_string() };
+        assert!(debug_port_alive(&host, addr.port()).await);
+        drop(server);
+        // nothing listens there any more
+        assert!(!debug_port_alive(&host, addr.port()).await);
     }
 }
