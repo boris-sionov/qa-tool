@@ -48,9 +48,14 @@
             <div class="app-actions">
               @if (isDeveloperApp(pkg)) {
                 <button class="app-action secondary" type="button" aria-label="Inspect"
-                        (click)="parent.inspectApp()">
-                  <i class="bi bi-search"></i>
-                  <span>Inspect</span>
+                        [disabled]="!!parent.inspecting" (click)="parent.inspectApp(pkg.id)">
+                  @if (parent.inspecting === pkg.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                    <span>Opening</span>
+                  } @else {
+                    <i class="bi bi-search"></i>
+                    <span>Inspect</span>
+                  }
                 </button>
               }
               <button class="app-action primary" type="button" aria-label="Launch"
