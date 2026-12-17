@@ -9,6 +9,27 @@ export interface AtvAppRow extends AtvApp {
 }
 
 /**
+ * The name the app's process has in the TV's log: its bundle folder without `.app`
+ * (`…/FreeTV.app/` → `FreeTV`; Netflix is `Hopper.app`, so `Hopper`). Both FreeTV builds share one.
+ */
+export function atvProcessName(app: AtvApp): string {
+    const folder = decodeURIComponent(app.path.replace(/\/+$/, '').split('/').pop() ?? '');
+    return folder.replace(/\.app$/i, '');
+}
+
+/**
+ * Which part of the TV's log a saved file keeps, as `<subsystem>:<category>` starts. The TV's log carries no
+ * URLs (it prints `<private>` or a hash for a host), but CFNetwork's `Summary` is one line per request with the
+ * status, protocol and DNS / connect / TLS times, and the rest of CFNetwork and `com.apple.network` is the
+ * connection, TLS and DNS detail behind it. Checked on a real recording of FreeTV, 2026-12-17.
+ */
+export const ATV_LOG_VIEWS: {label: string; topics: string[]}[] = [
+    {label: 'Everything', topics: []},
+    {label: 'Network', topics: ['com.apple.cfnetwork:', 'com.apple.network:']},
+    {label: 'Requests only (status and timing)', topics: ['com.apple.cfnetwork:summary']},
+];
+
+/**
  * The Apps page's rows: FreeTV builds first, then by name. Icons are bundled artwork, the Android TV
  * family for FreeTV (unmarked = prod = store icon), because devicectl gives no usable app icon.
  */

@@ -6,6 +6,7 @@ import {CollectLogsComponent} from '../../shared/components/collect-logs/collect
 import {provideRouter} from '@angular/router';
 import {Subject} from 'rxjs';
 import {AtvAppsComponent} from './atv-apps.component';
+import {ATV_LOG_VIEWS, atvAppRows} from './atv-app-rows';
 import {AppleTvStateService} from '../apple-tv-state.service';
 import {AppleTvService, AtvDevice} from '../apple-tv.service';
 
@@ -21,7 +22,7 @@ describe('AtvAppsComponent', () => {
         service.launch.and.resolveTo();
         service.logStart.and.resolveTo();
         service.logStop.and.resolveTo();
-        service.logFinish.and.resolveTo(['a line']);
+        service.logFinish.and.resolveTo({kept: 1, total: 5});
         state = {devices: [current], error: null, current, changed$: new Subject<void>(), select: () => undefined, refresh: jasmine.createSpy('refresh').and.resolveTo()};
         TestBed.configureTestingModule({
             imports: [AtvAppsComponent],
@@ -45,9 +46,37 @@ describe('AtvAppsComponent', () => {
         expect(instance.clearsLog).toBeFalse();
         await instance.source!.start(() => undefined);
         expect(service.logStart).toHaveBeenCalledWith('u1');
-        expect(await instance.source!.finish!()).toEqual(['a line']);
+        const filter = {processes: ['FreeTV'], minLevel: 'error' as const, text: 'timeout', topics: [] as string[]};
+        expect(await instance.source!.finish!('/tmp/x.txt', filter)).toEqual({kept: 1, total: 5});
+        expect(service.logFinish).toHaveBeenCalledWith('/tmp/x.txt', filter);
         await instance.source!.stop();
         expect(service.logStop).toHaveBeenCalled();
+    });
+
+    it('Collect logs offers FreeTV only, then all the apps, then everything', async () => {
+        const f = render(gen4);
+        const app = (bundleId: string, name: string, dir: string) => ({bundleId, name, version: '1', build: '1', path: `file:///x/${dir}.app/`});
+        f.componentInstance.apps = atvAppRows([
+            app('tv.freetv.ios', 'FreeTV', 'FreeTV'), app('tv.freetv.ios.uat', 'UAT FreeTV', 'FreeTV'), app('com.netflix.Netflix', 'Netflix', 'Hopper'),
+        ]);
+        const instance: Partial<CollectLogsComponent> = {};
+        spyOn(f.debugElement.injector.get(NgbModal), 'open').and.returnValue({componentInstance: instance, result: new Promise(() => undefined)} as NgbModalRef);
+        button(f, 'Collect logs')!.click();
+        expect(instance.views).toBe(ATV_LOG_VIEWS);
+        expect(instance.scopes).toEqual([
+            {label: 'FreeTV only', processes: ['FreeTV']},
+            {label: 'My apps (2)', processes: ['FreeTV', 'Hopper']},
+            {label: 'Everything on the TV', processes: []},
+        ]);
+    });
+
+    it('Collect logs with no FreeTV on the TV offers all the apps and everything', () => {
+        const f = render(gen4);
+        f.componentInstance.apps = atvAppRows([{bundleId: 'com.netflix.Netflix', name: 'Netflix', version: '1', build: '1', path: 'file:///x/Hopper.app/'}]);
+        const instance: Partial<CollectLogsComponent> = {};
+        spyOn(f.debugElement.injector.get(NgbModal), 'open').and.returnValue({componentInstance: instance, result: new Promise(() => undefined)} as NgbModalRef);
+        button(f, 'Collect logs')!.click();
+        expect(instance.scopes!.map(s => s.label)).toEqual(['My apps (1)', 'Everything on the TV']);
     });
 
     it('has no screen recording', () => {

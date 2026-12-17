@@ -4,12 +4,13 @@ import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {Subscription} from 'rxjs';
 import {AppleTvStateService} from '../apple-tv-state.service';
 import {AppleTvService, AtvDevice, atvLabel} from '../apple-tv.service';
-import {AtvAppRow, atvAppRows} from './atv-app-rows';
+import {ATV_LOG_VIEWS, AtvAppRow, atvAppRows, atvProcessName} from './atv-app-rows';
+import {isPriorityApp} from '../../shared/known-apps';
 import {SharedModule} from '../../shared/shared.module';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
 import {DeviceStatus} from '../../shared/components/device-list/device-list.component';
 import {matches} from '../../shared/components/list-filter/list-filter.component';
-import {CollectLogsComponent} from '../../shared/components/collect-logs/collect-logs.component';
+import {CollectLogsComponent, LogScope} from '../../shared/components/collect-logs/collect-logs.component';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {ProgressDialogComponent} from '../../shared/components/progress-dialog/progress-dialog.component';
 import {extractMessage} from '../../core/utils/error.utils';
@@ -146,7 +147,10 @@ export class AtvAppsComponent implements OnInit, OnDestroy {
         }
     }
 
-    /** The TV's whole log while QA reproduces a bug, saved when they finish — Android TV's Collect logs. */
+    /**
+     * The TV's log while QA reproduces a bug, saved when they finish — Android TV's Collect logs. The
+     * recording holds every process on the TV; the dialog narrows what the file keeps (FreeTV by default).
+     */
     collectLogs(): void {
         const tv = this.selected!;
         const ref = this.modalService.open(CollectLogsComponent, {size: 'xl', centered: true, backdrop: 'static', keyboard: false});
@@ -154,8 +158,29 @@ export class AtvAppsComponent implements OnInit, OnDestroy {
         dialog.deviceName = tv.name;
         dialog.clearsLog = false;
         dialog.fileTag = 'log';
-        dialog.source = {start: () => this.atv.logStart(tv.udid), finish: () => this.atv.logFinish(), stop: () => this.atv.logStop()};
-        ref.result.catch(() => undefined);
+        dialog.scopes = this.logScopes();
+        dialog.views = ATV_LOG_VIEWS;
+        dialog.source = {start: () => this.atv.logStart(tv.udid), finish: (path, filter) => this.atv.logFinish(path, filter), stop: () => this.atv.logStop()};
+        ref.result.then(path => {
+            const saved = dialog.saved;
+            const kept = !saved ? '' : saved.kept
+                ? ` — ${saved.kept} of ${saved.total} lines kept`
+                : ` — none of the ${saved.total} lines matched, so the file is empty. Record again with a wider filter.`;
+            MessageDialogComponent.open(this.modalService, {title: 'Log saved', message: `${path}${kept}`, positive: 'Close'});
+        }, () => undefined);
+    }
+
+    /** Which processes the saved log may hold: FreeTV (both builds share a process name), all the user's apps, or everything. */
+    private logScopes(): LogScope[] {
+        const apps = this.apps ?? [];
+        const names = (list: AtvAppRow[]) => [...new Set(list.map(atvProcessName))];
+        const freetv = names(apps.filter(a => isPriorityApp(a.bundleId, a.name)));
+        const mine = names(apps);
+        return [
+            ...(freetv.length ? [{label: 'FreeTV only', processes: freetv}] : []),
+            ...(mine.length > freetv.length ? [{label: `My apps (${mine.length})`, processes: mine}] : []),
+            {label: 'Everything on the TV', processes: []},
+        ];
     }
 
     private async busy(set: Set<string>, key: string, failTitle: string, work: () => Promise<unknown>): Promise<void> {

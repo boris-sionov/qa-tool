@@ -1,15 +1,18 @@
 //! Apple TV, through Xcode's `xcrun devicectl` (macOS only).
 //! The log comes from Instruments' Logging template (`xcrun xctrace`, see `atv_log_start`).
 
-use std::path::{Path, PathBuf};
 use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime};
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
 use super::no_window::NoWindow;
@@ -114,9 +117,11 @@ pub(crate) fn capture_name(device: &str, kind: &str, ext: &str, stamp: &str) -> 
     format!("{device}_{kind}_{stamp}.{ext}")
 }
 
-/// What devicectl's stderr means for QA: no Xcode, or its own `ERROR:` line.
+/// What devicectl's stderr means for QA: no Xcode, or its own `ERROR:` line. Only the two ways `xcrun`
+/// says Xcode is missing count (no `devicectl` at all, or Command Line Tools as the developer
+/// directory); any other `xcrun` failure keeps its own text.
 pub(crate) fn xcode_error(stderr: &str) -> Error {
-    if stderr.contains("unable to find utility") || stderr.contains("xcrun: error") {
+    if stderr.contains("unable to find utility") || stderr.contains("requires Xcode") {
         return Error::new("Apple TV needs Xcode. Install it from the App Store, open it once, then try again.");
     }
     let line = stderr.lines().find(|l| l.contains("ERROR:")).unwrap_or(stderr).trim();
@@ -222,18 +227,22 @@ pub(crate) async fn screenshot_into(udid: &str, dir: &Path, name: &str, stamp: &
         return Err(e);
     }
     let jpg = dir.join(capture_name(name, "screenshot", "jpg", stamp));
-    let converted = std::process::Command::new("sips")
+    // Async, so the ~1 s conversion does not hold one of the runtime's threads.
+    let run = Command::new("sips")
         .args(["-s", "format", "jpeg", "-s", "formatOptions", "90", "-Z", "1920"])
         .arg(&png)
         .arg("--out")
         .arg(&jpg)
         .no_window()
+        .kill_on_drop(true)
         .output();
+    let converted = tokio::time::timeout(Duration::from_secs(15), run).await;
     let _ = std::fs::remove_file(&png);
     match converted {
-        Ok(out) if out.status.success() && jpg.exists() => Ok(jpg),
-        Ok(out) => Err(Error::new(format!("Could not save the screenshot: {}", String::from_utf8_lossy(&out.stderr).trim()))),
-        Err(e) => Err(e.into()),
+        Ok(Ok(out)) if out.status.success() && jpg.exists() => Ok(jpg),
+        Ok(Ok(out)) => Err(Error::new(format!("Could not save the screenshot: {}", String::from_utf8_lossy(&out.stderr).trim()))),
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => Err(Error::new("Could not save the screenshot: converting it took too long")),
     }
 }
 
@@ -256,6 +265,15 @@ static LOG: Mutex<Option<LogRecording>> = Mutex::new(None);
 
 fn take_recording() -> Option<LogRecording> {
     LOG.lock().unwrap().take()
+}
+
+/// For the app's exit, where nothing can be awaited: kills a running recording and deletes its trace.
+/// Without it `xctrace` outlives the app and keeps writing a trace into the temp folder.
+pub(crate) fn discard_recording_now() {
+    if let Some(mut rec) = take_recording() {
+        let _ = rec.child.start_kill();
+        let _ = std::fs::remove_dir_all(&rec.trace);
+    }
 }
 
 /// Stops the recording with SIGINT, which makes xctrace save the trace, and waits for it.
@@ -313,24 +331,145 @@ pub(crate) async fn atv_log_start(udid: String) -> Result<(), Error> {
     Ok(())
 }
 
-/// Stops the recording and returns its log as text lines, oldest first.
+/// What to keep of the recorded log. The recording takes every process on the TV (a few thousand
+/// lines a minute even when idle, far more while video plays), so QA narrows it down when saving.
+/// `xctrace export` cannot do this itself: its XPath matches no row by process, because the XML names
+/// a process in full only the first time and refers back to it afterwards.
+#[derive(Deserialize, Default, Debug, Clone)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LogFilter {
+    /// Process names to keep, as part of the name in any case (`FreeTV` matches `FreeTV (440)`).
+    /// None means every process.
+    pub processes: Vec<String>,
+    /// `all`, `default` (drops Debug and Info) or `error` (Error and Fault only).
+    pub min_level: String,
+    /// A text the line must contain, in any case; empty keeps everything.
+    pub text: String,
+    /// Which part of the system logged it: `<subsystem>:<category>`, matched as a start in any case
+    /// (`com.apple.cfnetwork:` is all of CFNetwork, `com.apple.cfnetwork:summary` only its per-request
+    /// summaries). None means every subsystem.
+    pub topics: Vec<String>,
+}
+
+impl LogFilter {
+    /// Lower-cased once, so the per-row check does not redo it; blank names and topics are dropped.
+    fn prepared(&self) -> LogFilter {
+        let names = |list: &[String]| list.iter().map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).collect();
+        LogFilter {
+            processes: names(&self.processes),
+            min_level: self.min_level.clone(),
+            text: self.text.trim().to_lowercase(),
+            topics: names(&self.topics),
+        }
+    }
+
+    /// Whether `entry` stays; call it on a `prepared()` filter.
+    pub(crate) fn keeps(&self, entry: &OslogEntry) -> bool {
+        let level = match self.min_level.as_str() {
+            "default" => entry.kind != "Debug" && entry.kind != "Info",
+            "error" => entry.kind == "Error" || entry.kind == "Fault",
+            _ => true,
+        };
+        level
+            && (self.processes.is_empty() || {
+                let process = entry.process.to_lowercase();
+                self.processes.iter().any(|name| process.contains(name))
+            })
+            && (self.topics.is_empty() || {
+                let topic = entry.topic.to_lowercase();
+                self.topics.iter().any(|t| topic.starts_with(t))
+            })
+            && (self.text.is_empty() || entry.line.to_lowercase().contains(&self.text))
+    }
+}
+
+/// How much of the log the filter kept.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogSaved {
+    pub kept: usize,
+    pub total: usize,
+}
+
+/// Stops the recording and writes its log to `path`, one line per message, oldest first, keeping only
+/// what `filter` lets through. The file is written here, row by row, so a long session never sits in
+/// memory or crosses the IPC as one array. A failed export leaves no half-written file.
 #[tauri::command]
-pub(crate) async fn atv_log_finish() -> Result<Vec<String>, Error> {
+pub(crate) async fn atv_log_finish(path: String, filter: LogFilter) -> Result<LogSaved, Error> {
     let rec = take_recording().ok_or_else(|| Error::new("No log is being collected"))?;
     let trace = end_recording(rec).await;
-    let export = Command::new("xcrun")
-        .args(["xctrace", "export", "--input"])
-        .arg(&trace)
-        .args(["--xpath", r#"/trace-toc/run[@number="1"]/data/table[@schema="os-log"]"#])
-        .no_window()
-        .output()
-        .await;
+    let written = export_log(&trace, Path::new(&path), &filter.prepared()).await;
     let _ = std::fs::remove_dir_all(&trace);
-    let export = export?;
-    if !export.status.success() {
-        return Err(Error::new(format!("Could not read the recorded log: {}", String::from_utf8_lossy(&export.stderr).trim())));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&path);
     }
-    Ok(parse_oslog(&String::from_utf8_lossy(&export.stdout)))
+    written
+}
+
+/// The most `xctrace export` gets to read and convert a recording.
+const EXPORT: Duration = Duration::from_secs(600);
+
+async fn export_log(trace: &Path, out: &Path, filter: &LogFilter) -> Result<LogSaved, Error> {
+    let mut child = Command::new("xcrun")
+        .args(["xctrace", "export", "--input"])
+        .arg(trace)
+        .args(["--xpath", r#"/trace-toc/run[@number="1"]/data/table[@schema="os-log"]"#])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .no_window()
+        .spawn()?;
+    let mut stdout = child.stdout.take().ok_or_else(|| Error::new("Could not read the recorded log"))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| Error::new("Could not read the recorded log"))?;
+    // Drained beside stdout, so a chatty xctrace cannot fill its pipe and stall.
+    let errors = tauri::async_runtime::spawn(async move {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text).await;
+        text
+    });
+    let mut file = std::io::BufWriter::new(std::fs::File::create(out)?);
+    let convert = async {
+        let (mut parser, mut buf, mut chunk) = (OslogParser::default(), Vec::new(), vec![0u8; 64 * 1024]);
+        let mut saved = LogSaved {kept: 0, total: 0};
+        loop {
+            let n = stdout.read(&mut chunk).await?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            let mut write: Result<(), std::io::Error> = Ok(());
+            drain_rows(&mut buf, &mut parser, |entry| {
+                saved.total += 1;
+                if filter.keeps(&entry) {
+                    saved.kept += 1;
+                    if write.is_ok() {
+                        write = file.write_all(entry.line.as_bytes()).and_then(|_| file.write_all(b"\n"));
+                    }
+                }
+            });
+            write?;
+        }
+        file.flush()?;
+        Ok::<LogSaved, Error>(saved)
+    };
+    match tokio::time::timeout(EXPORT, convert).await {
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(Error::new("Reading the recorded log took too long"))
+        }
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            Err(e)
+        }
+        Ok(Ok(saved)) => {
+            if child.wait().await?.success() {
+                Ok(saved)
+            } else {
+                let text = errors.await.unwrap_or_default();
+                Err(Error::new(format!("Could not read the recorded log: {}", text.trim())))
+            }
+        }
+    }
 }
 
 /// Stops the recording and throws it away (the dialog was closed without saving).
@@ -347,33 +486,56 @@ fn unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
-/// Turns `xctrace export`'s os-log table into one line per message:
+// Compiled once. They used to be built on every call, ~1.9 ms per row: 13 s for a 7,000-line log
+// (measured in a release build), and 131 s for 70,000.
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<(/?)([A-Za-z0-9-]+)([^>]*?)(/?)>"#).unwrap());
+static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bid="([^"]*)""#).unwrap());
+static FMT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bfmt="([^"]*)""#).unwrap());
+static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bref="([^"]*)""#).unwrap());
+
+fn attr(re: &Regex, attrs: &str) -> Option<String> {
+    re.captures(attrs).map(|c| unescape(&c[1]))
+}
+
+/// Turns `xctrace export`'s os-log rows into one line per message:
 /// `<time since start> <process (pid)> [<subsystem>:<category>] <<type>> <message>`.
-/// The export writes a value in full once (`id="7" fmt="…"`) and refers back to it later (`ref="7"`).
-pub(crate) fn parse_oslog(xml: &str) -> Vec<String> {
-    let tag = regex::Regex::new(r#"<(/?)([A-Za-z0-9-]+)([^>]*?)(/?)>"#).unwrap();
-    let attr = |attrs: &str, name: &str| {
-        regex::Regex::new(&format!(r#"\b{name}="([^"]*)""#)).unwrap().captures(attrs).map(|c| unescape(&c[1]))
-    };
-    let mut known: HashMap<String, String> = HashMap::new();
-    let mut lines = Vec::new();
-    for row in xml.split("<row>").skip(1) {
-        let row = row.split("</row>").next().unwrap_or_default();
+/// The export writes a value in full once (`id="7" fmt="…"`) and refers back to it later (`ref="7"`),
+/// so the parser keeps what it has seen across rows.
+#[derive(Default)]
+pub(crate) struct OslogParser {
+    known: HashMap<String, String>,
+}
+
+/// One log message: its line as saved, and the two columns a filter looks at.
+#[derive(Debug, PartialEq)]
+pub(crate) struct OslogEntry {
+    /// `FreeTV (440)`.
+    pub process: String,
+    /// `Default`, `Info`, `Debug`, `Error` or `Fault`.
+    pub kind: String,
+    /// `<subsystem>:<category>`, as the line shows it in brackets.
+    pub topic: String,
+    pub line: String,
+}
+
+impl OslogParser {
+    /// One row's inside, without its `<row>` / `</row>`.
+    pub(crate) fn entry(&mut self, row: &str) -> OslogEntry {
         let mut columns: Vec<String> = Vec::new();
         let mut depth = 0usize;
-        for t in tag.captures_iter(row) {
+        for t in TAG.captures_iter(row) {
             let (closing, attrs, self_closing) = (&t[1] == "/", &t[3], &t[4] == "/");
             if closing {
                 depth = depth.saturating_sub(1);
                 continue;
             }
-            let id = attr(attrs, "id");
-            let fmt = attr(attrs, "fmt");
+            let id = attr(&ID, attrs);
+            let fmt = attr(&FMT, attrs);
             if let (Some(id), Some(fmt)) = (&id, &fmt) {
-                known.insert(id.clone(), fmt.clone());
+                self.known.insert(id.clone(), fmt.clone());
             }
             if depth == 0 {
-                let value = fmt.or_else(|| attr(attrs, "ref").and_then(|r| known.get(&r).cloned())).unwrap_or_default();
+                let value = fmt.or_else(|| attr(&REF, attrs).and_then(|r| self.known.get(&r).cloned())).unwrap_or_default();
                 columns.push(value);
             }
             if !self_closing {
@@ -383,9 +545,35 @@ pub(crate) fn parse_oslog(xml: &str) -> Vec<String> {
         // time, thread, process, type, format string, backtrace, subsystem, category, message
         let col = |i: usize| columns.get(i).map(String::as_str).unwrap_or_default();
         let message = col(8).trim().replace('\n', " ");
-        lines.push(format!("{} {} [{}:{}] <{}> {}", col(0), col(2), col(6), col(7), col(3), message));
+        OslogEntry {
+            process: col(2).to_owned(),
+            kind: col(3).to_owned(),
+            topic: format!("{}:{}", col(6), col(7)),
+            line: format!("{} {} [{}:{}] <{}> {}", col(0), col(2), col(6), col(7), col(3), message),
+        }
     }
-    lines
+}
+
+/// A whole export at once; the app itself streams (`drain_rows`), this is what the tests read.
+#[cfg(test)]
+pub(crate) fn parse_oslog(xml: &str) -> Vec<String> {
+    let mut parser = OslogParser::default();
+    xml.split("<row>").skip(1).map(|row| parser.entry(row.split("</row>").next().unwrap_or_default()).line).collect()
+}
+
+const ROW_END: &[u8] = b"</row>";
+
+/// Takes every complete `<row>…</row>` off the front of `buf` and hands each row's message to `emit`;
+/// a row cut off by the end of a read stays in `buf` until the rest arrives. Bytes, not text, so a
+/// multi-byte character split across two reads is not damaged.
+pub(crate) fn drain_rows(buf: &mut Vec<u8>, parser: &mut OslogParser, mut emit: impl FnMut(OslogEntry)) {
+    while let Some(end) = buf.windows(ROW_END.len()).position(|w| w == ROW_END) {
+        let row: Vec<u8> = buf.drain(..end + ROW_END.len()).collect();
+        let text = String::from_utf8_lossy(&row[..row.len() - ROW_END.len()]);
+        if let Some(start) = text.find("<row>") {
+            emit(parser.entry(&text[start + "<row>".len()..]));
+        }
+    }
 }
 
 /// The pid of the app at `app_path`. Matched by the full bundle path, since prod and UAT FreeTV
@@ -465,6 +653,119 @@ mod tests {
     }
 
     #[test]
+    fn oslog_streams_the_same_lines_whatever_the_read_size() {
+        let xml = include_str!("apple_tv_fixtures/oslog.xml");
+        let whole = parse_oslog(xml);
+        for size in [1, 7, 64, 4096] {
+            let (mut parser, mut buf, mut lines) = (OslogParser::default(), Vec::new(), Vec::new());
+            for part in xml.as_bytes().chunks(size) {
+                buf.extend_from_slice(part);
+                drain_rows(&mut buf, &mut parser, |e| lines.push(e.line));
+            }
+            assert_eq!(lines, whole, "read size {size}");
+        }
+    }
+
+    fn entry(process: &str, kind: &str, line: &str) -> OslogEntry {
+        OslogEntry {process: process.into(), kind: kind.into(), topic: String::new(), line: line.into()}
+    }
+
+    fn filter(processes: &[&str], min_level: &str, text: &str) -> LogFilter {
+        LogFilter {processes: processes.iter().map(|p| p.to_string()).collect(), min_level: min_level.into(), text: text.into(), ..LogFilter::default()}.prepared()
+    }
+
+    fn topic_filter(topics: &[&str]) -> LogFilter {
+        LogFilter {topics: topics.iter().map(|t| t.to_string()).collect(), ..LogFilter::default()}.prepared()
+    }
+
+    #[test]
+    fn filter_topics_match_the_start_of_subsystem_and_category() {
+        let at = |topic: &str| OslogEntry {topic: topic.into(), ..entry("FreeTV (1)", "Default", "x")};
+        let summary = at("com.apple.CFNetwork:Summary");
+        let cf_default = at("com.apple.CFNetwork:Default");
+        let tls = at("com.apple.network:boringssl");
+        let ui = at("com.apple.UIKit:BackgroundTask");
+        let requests = topic_filter(&["com.apple.cfnetwork:summary"]);
+        assert!(requests.keeps(&summary) && !requests.keeps(&cf_default) && !requests.keeps(&tls) && !requests.keeps(&ui));
+        let network = topic_filter(&["com.apple.cfnetwork:", "com.apple.network:"]);
+        assert!(network.keeps(&summary) && network.keeps(&cf_default) && network.keeps(&tls) && !network.keeps(&ui));
+        assert!(!network.keeps(&at("com.apple.networkextension:x")), "the colon keeps `network` from matching `networkextension`");
+        assert!(topic_filter(&[]).keeps(&ui) && topic_filter(&["  "]).keeps(&ui), "none, or only blanks, keeps everything");
+        assert!(!topic_filter(&["com.apple.cfnetwork:"]).keeps(&entry("p (1)", "Default", "x")), "a row with no topic is not network");
+    }
+
+    #[test]
+    fn rows_know_their_topic() {
+        let xml = include_str!("apple_tv_fixtures/oslog.xml");
+        let mut parser = OslogParser::default();
+        let topics: Vec<String> = xml.split("<row>").skip(1).map(|r| parser.entry(r.split("</row>").next().unwrap()).topic).collect();
+        assert_eq!(topics, ["ASEProcessing:Default", "ASEProcessing:Default", "ApplePMGR:Default"]);
+        assert_eq!(topic_filter(&["aseprocessing:"]).topics, ["aseprocessing:"]);
+    }
+
+    #[test]
+    fn filter_keeps_the_named_processes_in_any_case() {
+        let freetv = entry("FreeTV (440)", "Default", "x");
+        let system = entry("backboardd (74)", "Default", "x");
+        assert!(filter(&[], "all", "").keeps(&freetv) && filter(&[], "all", "").keeps(&system));
+        assert!(filter(&["freetv"], "all", "").keeps(&freetv));
+        assert!(!filter(&["freetv"], "all", "").keeps(&system));
+        assert!(filter(&["yes", " FREETV "], "all", "").keeps(&freetv), "any of several, blanks trimmed");
+        assert!(filter(&["", "  "], "all", "").keeps(&system), "only blank names filter nothing");
+    }
+
+    #[test]
+    fn filter_levels() {
+        let kinds = ["Default", "Info", "Debug", "Error", "Fault"];
+        let kept = |level: &str| kinds.iter().filter(|k| filter(&[], level, "").keeps(&entry("p (1)", k, "x"))).copied().collect::<Vec<_>>();
+        assert_eq!(kept("all"), kinds);
+        assert_eq!(kept(""), kinds, "no level chosen keeps everything");
+        assert_eq!(kept("default"), ["Default", "Error", "Fault"]);
+        assert_eq!(kept("error"), ["Error", "Fault"]);
+    }
+
+    #[test]
+    fn filter_text_looks_at_the_whole_line_in_any_case() {
+        let e = entry("FreeTV (440)", "Default", "00:01 FreeTV (440) [net:Default] <Default> Playback FAILED: timeout");
+        assert!(filter(&[], "all", "failed").keeps(&e));
+        assert!(filter(&[], "all", " timeout ").keeps(&e));
+        assert!(!filter(&[], "all", "manifest").keeps(&e));
+        assert!(filter(&["freetv"], "error", "failed").keeps(&entry("FreeTV (1)", "Error", "FAILED")));
+        assert!(!filter(&["freetv"], "error", "failed").keeps(&e), "all three must agree");
+    }
+
+    #[test]
+    fn filter_reads_what_the_page_sends() {
+        let f: LogFilter = serde_json::from_str(r#"{"processes":["FreeTV"],"minLevel":"error","text":"x"}"#).unwrap();
+        assert_eq!((f.processes, f.min_level.as_str(), f.text.as_str()), (vec!["FreeTV".to_string()], "error", "x"));
+        let none: LogFilter = serde_json::from_str("{}").unwrap();
+        assert!(none.prepared().keeps(&entry("a (1)", "Debug", "x")), "an empty filter keeps everything");
+    }
+
+    #[test]
+    fn filter_runs_on_the_fixture_rows() {
+        let xml = include_str!("apple_tv_fixtures/oslog.xml");
+        let mut parser = OslogParser::default();
+        let rows: Vec<OslogEntry> = xml.split("<row>").skip(1).map(|r| parser.entry(r.split("</row>").next().unwrap())).collect();
+        assert_eq!(rows.iter().map(|r| r.process.as_str()).collect::<Vec<_>>(), ["backboardd (74)", "backboardd (74)", "kernel (0)"]);
+        assert_eq!(rows.iter().filter(|r| filter(&["backboardd"], "all", "").keeps(r)).count(), 2);
+        assert_eq!(rows.iter().filter(|r| filter(&[], "all", "weighted").keeps(r)).count(), 1);
+        assert_eq!(rows.iter().filter(|r| filter(&[], "error", "").keeps(r)).count(), 0, "the fixture holds only Default messages");
+    }
+
+    #[test]
+    fn oslog_streaming_keeps_a_multibyte_character_cut_by_a_read() {
+        let row = "<row><event-time id=\"1\" fmt=\"00:00.1\"/><thread/><process id=\"2\" fmt=\"קרנל (0)\"/><x/><x/><x/><x/><x/><string fmt=\"שלום\"/></row>";
+        let (mut parser, mut buf, mut lines) = (OslogParser::default(), Vec::new(), Vec::new());
+        for part in row.as_bytes().chunks(3) {
+            buf.extend_from_slice(part);
+            drain_rows(&mut buf, &mut parser, |e| lines.push(e.line));
+        }
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("קרנל (0)") && lines[0].ends_with("שלום"), "{lines:?}");
+    }
+
+    #[test]
     fn info_reads_gen4() {
         let info = parse_info(DETAILS).unwrap();
         assert_eq!(info.name, "gen4");
@@ -517,6 +818,12 @@ mod tests {
         assert!(message.contains("Xcode"), "{message}");
         let other = xcode_error("ERROR: The specified device was not found. (Name: gen4)").to_string();
         assert!(other.contains("device was not found"), "{other}");
+        // Command Line Tools only: `xcrun` names Xcode itself.
+        let tools_only = xcode_error("xcode-select: error: tool 'devicectl' requires Xcode, but active developer directory '/Library/Developer/CommandLineTools' is a command line tools instance").to_string();
+        assert!(tools_only.contains("needs Xcode"), "{tools_only}");
+        // An `xcrun` failure that is not about a missing Xcode keeps its own text.
+        let unrelated = xcode_error("xcrun: error: sandbox denied the request").to_string();
+        assert!(!unrelated.contains("needs Xcode") && unrelated.contains("sandbox denied"), "{unrelated}");
     }
 
     /// Against a real, paired Apple TV: `ATV_DEVICE=gen4 cargo test -p qa-tool live_apple_tv -- --ignored --nocapture`.
@@ -548,11 +855,59 @@ mod tests {
         atv_log_start(tv.udid.clone()).await.unwrap();
         atv_launch(tv.udid.clone(), prod.bundle_id.clone()).await.unwrap();
         tokio::time::sleep(Duration::from_secs(8)).await;
-        let lines = atv_log_finish().await.unwrap();
+        let log_file = std::env::temp_dir().join("qa-atv-live-test-log.txt");
+        let started = std::time::Instant::now();
+        let only_freetv = LogFilter {processes: vec!["FreeTV".into()], ..LogFilter::default()};
+        let saved = atv_log_finish(log_file.to_string_lossy().into_owned(), only_freetv).await.unwrap();
+        println!("log written in {:?}: kept {} of {}", started.elapsed(), saved.kept, saved.total);
         atv_kill(tv.udid.clone(), prod.path.clone()).await.unwrap();
-        let freetv = lines.iter().filter(|l| l.contains(" FreeTV (")).count();
-        println!("log: {} lines, {freetv} from FreeTV; first: {:?}", lines.len(), lines.iter().find(|l| l.contains(" FreeTV (")));
-        assert!(freetv > 0, "no FreeTV lines in {} log lines", lines.len());
+        let text = std::fs::read_to_string(&log_file).unwrap();
+        let _ = std::fs::remove_file(&log_file);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), saved.kept);
+        assert!(saved.kept > 0 && saved.kept < saved.total, "kept {} of {}", saved.kept, saved.total);
+        assert!(lines.iter().all(|l| l.contains(" FreeTV (")), "a line from another process got through");
+        println!("first: {:?}", lines.first());
+    }
+
+    /// The whole export path on a trace recorded by hand (`xctrace record … --output x.trace`):
+    /// `ATV_TRACE=x.trace ATV_PROCESS=yes cargo test -p qa-tool export_a_real_trace -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn export_a_real_trace() {
+        let trace = PathBuf::from(std::env::var("ATV_TRACE").expect("set ATV_TRACE"));
+        let process = std::env::var("ATV_PROCESS").unwrap_or_else(|_| "yes".into());
+        let out = std::env::temp_dir().join("qa-atv-export-test.txt");
+        let all = export_log(&trace, &out, &LogFilter::default().prepared()).await.unwrap();
+        let one = export_log(&trace, &out, &LogFilter {processes: vec![process.clone()], ..LogFilter::default()}.prepared()).await.unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        println!("everything: {all:?}; only {process}: {one:?}");
+        assert_eq!(all.kept, all.total);
+        assert_eq!(one.total, all.total);
+        assert!(one.kept > 0 && one.kept < all.kept);
+        assert_eq!(text.lines().count(), one.kept);
+        assert!(text.lines().all(|l| l.to_lowercase().contains(&format!(" {} (", process.to_lowercase()))), "another process got through");
+    }
+
+    /// A trace recorded while FreeTV ran (it logs its requests under CFNetwork), by hand:
+    /// `ATV_TRACE=x.trace ATV_PROCESS=FreeTV cargo test -p qa-tool export_network_from_a_real_trace -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn export_network_from_a_real_trace() {
+        let trace = PathBuf::from(std::env::var("ATV_TRACE").expect("set ATV_TRACE"));
+        let process = std::env::var("ATV_PROCESS").unwrap_or_else(|_| "FreeTV".into());
+        let out = std::env::temp_dir().join("qa-atv-network-test.txt");
+        let run = |topics: &[&str]| LogFilter {processes: vec![process.clone()], topics: topics.iter().map(|t| t.to_string()).collect(), ..LogFilter::default()}.prepared();
+        let own = export_log(&trace, &out, &run(&[])).await.unwrap();
+        let network = export_log(&trace, &out, &run(&["com.apple.cfnetwork:", "com.apple.network:"])).await.unwrap();
+        let requests = export_log(&trace, &out, &run(&["com.apple.cfnetwork:summary"])).await.unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        println!("{process}: everything {}, network {}, requests {} (of {} rows in the trace)", own.kept, network.kept, requests.kept, own.total);
+        assert!(requests.kept > 0 && requests.kept < network.kept && network.kept < own.kept);
+        assert!(text.lines().all(|l| l.contains("[com.apple.CFNetwork:Summary]") && l.contains("summary for ")), "a line that is not a CFNetwork summary got through");
+        println!("first request: {:?}", text.lines().next());
     }
 
     #[test]

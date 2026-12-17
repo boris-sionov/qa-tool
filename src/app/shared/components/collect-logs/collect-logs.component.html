@@ -14,8 +14,13 @@
       } @else {
         <p class="hint">Only what the {{ kind }} logs from the moment you start is collected.</p>
       }
-      <p class="hint">Then reproduce the bug on the {{ kind }}. Its whole log (every app and the system) appears here as it happens,
-        and you save it when you are done.</p>
+      @if (source?.finish) {
+        <p class="hint">Then reproduce the bug on the {{ kind }}. It records every app and the system; before you save, you choose
+          what the file keeps (one app, the network, errors only).</p>
+      } @else {
+        <p class="hint">Then reproduce the bug on the {{ kind }}. Its whole log (every app and the system) appears here as it happens,
+          and you save it when you are done.</p>
+      }
       @if (error) { <p class="err">{{ error }}</p> }
     </div>
     <div class="wizard-footer">
@@ -24,8 +29,38 @@
     </div>
   } @else {
     <div class="wizard-body live">
-      @if (source?.finish) {
+      @if (starting) {
+        <div class="status">● Starting… this can take a minute the first time. Wait for "Recording" before you reproduce the bug.</div>
+      } @else if (source?.finish) {
         <div class="status">● Recording — reproduce the bug on the {{ kind }} now. The log appears in the file when you finish.</div>
+        <p class="hint">The {{ kind }} logs thousands of lines a minute, from every app and the system. Choose what the file keeps;
+          you can change this until you press <b>I finished testing</b>.</p>
+        <div class="filters">
+          @if (scopes.length) {
+            <label>From
+              <select (change)="pickScope($event)">
+                @for (s of scopes; track $index) { <option [value]="$index" [selected]="$index === scope">{{ s.label }}</option> }
+              </select>
+            </label>
+          }
+          @if (views.length) {
+            <label>Show
+              <select (change)="pickView($event)">
+                @for (v of views; track $index) { <option [value]="$index" [selected]="$index === view">{{ v.label }}</option> }
+              </select>
+            </label>
+          }
+          <label>Level
+            <select (change)="pickLevel($event)">
+              <option value="all" [selected]="level === 'all'">Everything</option>
+              <option value="default" [selected]="level === 'default'">No Debug or Info</option>
+              <option value="error" [selected]="level === 'error'">Errors and faults only</option>
+            </select>
+          </label>
+          <label class="grow">Contains
+            <input type="text" placeholder="e.g. error, player, a channel name" [value]="text" (input)="typeText($event)" spellcheck="false">
+          </label>
+        </div>
       } @else {
         <div class="status">● Collecting — {{ count }} lines</div>
         <div class="raw" #scroller>
@@ -37,8 +72,8 @@
       @if (error) { <p class="err">{{ error }}</p> }
     </div>
     <div class="wizard-footer">
-      <button type="button" class="wizard-btn secondary ms-auto" (click)="modal.dismiss()" [disabled]="saving">Close without saving</button>
-      <button type="button" class="wizard-btn primary" (click)="finish()" [disabled]="saving || (!count && !source?.finish)">
+      <button type="button" class="wizard-btn secondary ms-auto" (click)="modal.dismiss()" [disabled]="saving || starting">Close without saving</button>
+      <button type="button" class="wizard-btn primary" (click)="finish()" [disabled]="saving || starting || (!count && !source?.finish)">
         @if (saving) { <app-spinner size="sm" tone="inherit"/> } I finished testing</button>
     </div>
   }

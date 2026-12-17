@@ -8,13 +8,43 @@ import {parseLine} from '../log-viewer/logcat';
 
 const SHOWN = 500;
 
+/** What to keep when a recorded log is saved. */
+export interface LogFilter {
+    /** Parts of process names, in any case; empty keeps every process. */
+    processes: string[];
+    /** `default` drops Debug and Info, `error` keeps only Error and Fault. */
+    minLevel: 'all' | 'default' | 'error';
+    /** A text the line has to contain, in any case. */
+    text: string;
+    /** Starts of `<subsystem>:<category>`, in any case; empty keeps every part of the system. */
+    topics: string[];
+}
+
+/** One choice of which part of the system to keep (everything, the network, …). */
+export interface LogView {
+    label: string;
+    /** Empty means everything. */
+    topics: string[];
+}
+
+/** One choice of which processes to keep. */
+export interface LogScope {
+    label: string;
+    /** Empty means every process. */
+    processes: string[];
+}
+
 /** Where the lines come from; `null` means the stream ended. */
 export interface LogSource {
     start(onLine: (line: string | null) => void): Promise<void>;
     /** Ends the collection and discards it. */
     stop(): Promise<void>;
-    /** For a source that records and hands the whole log over only when it ends (Apple TV): no live lines. */
-    finish?(): Promise<string[]>;
+    /**
+     * For a source that records and has no live lines (Apple TV): ends the recording and writes the
+     * log to `path` itself, keeping what `filter` lets through, so a long session never has to cross
+     * into the page. Resolves with how many lines were kept of how many.
+     */
+    finish?(path: string, filter: LogFilter): Promise<{kept: number; total: number}>;
 }
 
 /** Collects the whole log of a TV or a phone for one bug: clear it, let QA reproduce, then save everything that came in. */
@@ -36,7 +66,20 @@ export class CollectLogsComponent implements OnDestroy {
     clearsLog = true;
     /** Middle part of the saved file's name. */
     fileTag = 'logcat';
+    /** For a recording source: which processes the saved file may hold. The first is the default. */
+    scopes: LogScope[] = [];
+    scope = 0;
+    /** For a recording source: which part of the system to keep (the network, …). The first is the default. */
+    views: LogView[] = [];
+    view = 0;
+    /** What the saved file keeps by level, and the text a line has to contain. */
+    level: LogFilter['minLevel'] = 'all';
+    text = '';
+    /** How much the last save kept, for the page that opened the dialog to tell QA. */
+    saved?: {kept: number; total: number};
     phase: 'ask' | 'live' = 'ask';
+    /** The source has been asked to start and has not answered yet (an Apple TV's first recording can take a minute). */
+    starting = false;
     error = '';
     saving = false;
     count = 0;
@@ -61,6 +104,7 @@ export class CollectLogsComponent implements OnDestroy {
     async start(): Promise<void> {
         this.error = '';
         this.phase = 'live';
+        this.starting = true;
         this.timer = setInterval(() => this.flush(), 250);
         try {
             await this.logSource.start(l => {
@@ -71,6 +115,8 @@ export class CollectLogsComponent implements OnDestroy {
             clearInterval(this.timer);
             this.error = extractMessage(e, 'Could not start collecting logs');
             this.phase = 'ask';
+        } finally {
+            this.starting = false;
         }
         this.cdr.detectChanges();
     }
@@ -87,6 +133,28 @@ export class CollectLogsComponent implements OnDestroy {
         if (now && atBottom) now.scrollTop = now.scrollHeight;
     }
 
+    /** What the controls say to keep. */
+    filter(): LogFilter {
+        return {processes: this.scopes[this.scope]?.processes ?? [], minLevel: this.level, text: this.text.trim(),
+            topics: this.views[this.view]?.topics ?? []};
+    }
+
+    pickScope(event: Event): void {
+        this.scope = Number((event.target as HTMLSelectElement).value);
+    }
+
+    pickView(event: Event): void {
+        this.view = Number((event.target as HTMLSelectElement).value);
+    }
+
+    pickLevel(event: Event): void {
+        this.level = (event.target as HTMLSelectElement).value as LogFilter['minLevel'];
+    }
+
+    typeText(event: Event): void {
+        this.text = (event.target as HTMLInputElement).value;
+    }
+
     /** Ends the collection and asks where to save it; cancelling the save keeps the collection running. */
     async finish(): Promise<void> {
         this.error = '';
@@ -95,8 +163,8 @@ export class CollectLogsComponent implements OnDestroy {
         if (!path) return;
         this.saving = true;
         try {
-            const lines = this.source?.finish ? await this.source.finish() : this.all;
-            await writeTextFile(path, lines.join('\n') + '\n');
+            if (this.source?.finish) this.saved = await this.source.finish(path, this.filter());
+            else await writeTextFile(path, this.all.join('\n') + '\n');
             this.modal.close(path);
         } catch (e) {
             this.error = extractMessage(e, 'Could not save the log');

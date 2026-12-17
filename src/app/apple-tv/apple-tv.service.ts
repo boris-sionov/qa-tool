@@ -36,6 +36,24 @@ export interface AtvApp {
     path: string;
 }
 
+/** What to keep of a recorded log; no `processes` keeps every process. */
+export interface AtvLogFilter {
+    /** Parts of process names, in any case: `FreeTV` keeps `FreeTV (440)`. */
+    processes: string[];
+    /** `default` drops Debug and Info, `error` keeps only Error and Fault. */
+    minLevel: 'all' | 'default' | 'error';
+    /** A text the line has to contain, in any case. */
+    text: string;
+    /** Starts of `<subsystem>:<category>`: `com.apple.cfnetwork:` is all of CFNetwork. Empty keeps every part. */
+    topics: string[];
+}
+
+/** How much of the recorded log the filter kept. */
+export interface AtvLogSaved {
+    kept: number;
+    total: number;
+}
+
 /** Local time as `YYYY-MM-DD_HH-MM-SS`, for the names of saved screenshots. */
 export function captureStamp(now = new Date()): string {
     const p = (n: number) => String(n).padStart(2, '0');
@@ -83,9 +101,12 @@ export class AppleTvService extends BackendClient {
         return this.invoke('atv_log_start', {udid});
     }
 
-    /** Stops the recording and resolves with its lines. */
-    logFinish(): Promise<string[]> {
-        return this.invoke('atv_log_finish');
+    /**
+     * Stops the recording and writes what `filter` keeps to `path`; resolves with how many lines that
+     * is. The log is filtered and written in Rust, so even a long session never comes through here.
+     */
+    logFinish(path: string, filter: AtvLogFilter): Promise<AtvLogSaved> {
+        return this.invoke('atv_log_finish', {path, filter});
     }
 
     /** Stops the recording and discards it. */

@@ -29,6 +29,23 @@ describe('AppleTvStateService', () => {
         expect(calls()).toBe(3);
     }));
 
+    it('skips a tick while the previous call to devicectl is still running', fakeAsync(() => {
+        let calls = 0;
+        let answer: (d: AtvDevice[]) => void = () => undefined;
+        const service = {listDevices: () => { calls++; return new Promise<AtvDevice[]>(r => answer = r); }} as unknown as AppleTvService;
+        const state = new AppleTvStateService(service);
+        state.start();
+        tick(20000);
+        expect(calls).toBe(1);
+        answer([gen4]);
+        flushMicrotasks();
+        tick(5000);
+        expect(calls).toBe(2);
+        state.stop();
+        answer([gen4]);
+        flushMicrotasks();
+    }));
+
     it('opens no TV until one is picked', fakeAsync(() => {
         const {state} = create([[gen4]]);
         state.start();

@@ -31,13 +31,81 @@ describe('CollectLogsComponent', () => {
 
     it('shows a recording note instead of lines for a source that hands its log over only at the end', async () => {
         const f = create();
-        f.componentInstance.source = {start: async () => undefined, stop: async () => undefined, finish: async () => ['line 1', 'line 2']};
+        f.componentInstance.source = {start: async () => undefined, stop: async () => undefined, finish: async () => ({kept: 0, total: 0})};
         await f.componentInstance.start();
         f.detectChanges();
         const text = (f.nativeElement as HTMLElement).textContent!;
         expect(text).toContain('Recording');
         const done = Array.from((f.nativeElement as HTMLElement).querySelectorAll('button')).find(b => b.textContent?.includes('I finished testing'))!;
         expect(done.disabled).toBeFalse();
+        f.destroy();
+    });
+
+    it('says Starting, and offers neither button, until the source has started', async () => {
+        const f = create();
+        let started: () => void = () => undefined;
+        f.componentInstance.source = {
+            start: () => new Promise<void>(r => started = r), stop: async () => undefined, finish: async () => ({kept: 0, total: 0}),
+        };
+        const running = f.componentInstance.start();
+        f.detectChanges();
+        const el = f.nativeElement as HTMLElement;
+        const buttons = () => Array.from(el.querySelectorAll('button'));
+        expect(el.textContent).toContain('Starting');
+        expect(el.textContent).not.toContain('● Recording');
+        expect(buttons().every(b => b.disabled)).toBeTrue();
+        started();
+        await running;
+        f.detectChanges();
+        expect(el.textContent).toContain('● Recording');
+        expect(buttons().every(b => !b.disabled)).toBeTrue();
+        f.destroy();
+    });
+
+    it('offers the filters while recording and builds the saved filter from what is chosen', async () => {
+        const f = create();
+        f.componentInstance.scopes = [{label: 'FreeTV only', processes: ['FreeTV']}, {label: 'Everything on the TV', processes: []}];
+        f.componentInstance.source = {start: async () => undefined, stop: async () => undefined, finish: async () => ({kept: 0, total: 0})};
+        await f.componentInstance.start();
+        f.detectChanges();
+        const el = f.nativeElement as HTMLElement;
+        const [scope, level] = Array.from(el.querySelectorAll('select'));
+        const text = el.querySelector('input[type=text]') as HTMLInputElement;
+        expect(Array.from(scope.options).map(o => o.textContent!.trim())).toEqual(['FreeTV only', 'Everything on the TV']);
+        expect(f.componentInstance.filter()).toEqual({processes: ['FreeTV'], minLevel: 'all', text: '', topics: []});
+
+        level.value = 'error';
+        level.dispatchEvent(new Event('change'));
+        text.value = '  timeout ';
+        text.dispatchEvent(new Event('input'));
+        expect(f.componentInstance.filter()).toEqual({processes: ['FreeTV'], minLevel: 'error', text: 'timeout', topics: []});
+        scope.value = '1';
+        scope.dispatchEvent(new Event('change'));
+        expect(f.componentInstance.filter().processes).toEqual([]);
+        f.destroy();
+    });
+
+    it('offers a Show choice of which part of the system the saved file keeps', async () => {
+        const f = create();
+        f.componentInstance.views = [{label: 'Everything', topics: []}, {label: 'Network', topics: ['com.apple.cfnetwork:', 'com.apple.network:']}];
+        f.componentInstance.source = {start: async () => undefined, stop: async () => undefined, finish: async () => ({kept: 0, total: 0})};
+        await f.componentInstance.start();
+        f.detectChanges();
+        const el = f.nativeElement as HTMLElement;
+        const show = Array.from(el.querySelectorAll('label')).find(l => l.textContent!.trim().startsWith('Show'))!.querySelector('select')!;
+        expect(Array.from(show.options).map(o => o.textContent!.trim())).toEqual(['Everything', 'Network']);
+        expect(f.componentInstance.filter().topics).toEqual([]);
+        show.value = '1';
+        show.dispatchEvent(new Event('change'));
+        expect(f.componentInstance.filter().topics).toEqual(['com.apple.cfnetwork:', 'com.apple.network:']);
+        f.destroy();
+    });
+
+    it('shows no scope choice for adb logcat, where lines are collected live', async () => {
+        const f = create();
+        await f.componentInstance.start();
+        f.detectChanges();
+        expect((f.nativeElement as HTMLElement).querySelectorAll('select').length).toBe(0);
         f.destroy();
     });
 
