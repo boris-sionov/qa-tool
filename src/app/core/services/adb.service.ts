@@ -152,8 +152,19 @@ export class AdbService implements DeviceProvider {
         await invoke<void>('plugin:adb-manager|adb_open_remote_pairing', {serial});
     }
 
-    async uninstall(serial: string, packageId: string): Promise<void> {
-        return invoke<void>('plugin:adb-manager|adb_uninstall', {serial, packageId});
+    /** Remote key presses, in order — Android `KEYCODE_*` names, e.g. `KEYCODE_DPAD_UP`. */
+    async keyEvent(serial: string, keycodes: string[]): Promise<void> {
+        return invoke<void>('plugin:adb-manager|adb_key_event', {serial, keycodes});
+    }
+
+    /** Types into whatever field has focus on the TV. */
+    async inputText(serial: string, text: string): Promise<void> {
+        return invoke<void>('plugin:adb-manager|adb_input_text', {serial, text});
+    }
+
+    /** `keepData` removes the app but keeps its data and cache (`adb uninstall -k`). */
+    async uninstall(serial: string, packageId: string, keepData = false): Promise<void> {
+        return invoke<void>('plugin:adb-manager|adb_uninstall', {serial, packageId, keepData});
     }
 
     /** `downgrade` adds `-d`, letting an older version replace a newer one where Android allows it. */

@@ -52,7 +52,9 @@ $mono: ui-monospace, Menlo, monospace;
   input, select { height: 32px; border-radius: 8px; border: 1px solid $line; background: $panel; color: #fff; padding: 0 12px; }
   input { flex: 1; min-width: 160px; }
 }
-.tool { @include btn-base(32px); @include btn-secondary; @include btn-sm; }
+.saved { color: #4ADE80; font-size: 11px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool { @include btn-base(32px); @include btn-secondary; @include btn-sm;
+  &.active { color: #fff; border-color: $primary; background: rgba(91, 159, 245, 0.18); } }
 
 .detail { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid $line; border-radius: 12px; background: $panel; overflow: hidden; font-size: 12px; }
 .dtabs { display: flex; gap: 2px; align-items: center; padding: 6px 10px; border-bottom: 1px solid $line; background: rgba(255, 255, 255, 0.03); }

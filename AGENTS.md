@@ -342,7 +342,7 @@ One set, `src/styles/_btn.scss` (mixins `btn-base`, `btn-primary`, `btn-secondar
 `btn-danger-solid`, `btn-warning`, `btn-success`, `btn-ghost`, `btn-sm`). Bootstrap's `.btn-*` classes
 are restyled with them in `styles/buttons.scss`; the app-list row buttons (`.app-action`: Inspect
 secondary, Launch primary, Kill warning, Remove danger) and every local family (`.wizard-btn`,
-`.device-btn`, `.add-device-btn`, `.dialog-btn`, `.editor-btn`, …) include them too. Every platform's apps page has the **one Install button** (`<app-install-menu>`, `shared/components/install-menu/`): with several sources (file, APK library, Confluence) it opens a menu of them, with one it installs directly. A new button
+`.device-btn`, `.add-device-btn`, `.dialog-btn`, `.editor-btn`, …) include them too. Every platform's apps page has the **one Install button** (`<app-install-menu>`, `shared/components/install-menu/`): with several sources (file, APK library, Confluence) it opens a menu of them, with one it installs directly; its `fill` input stretches it to the grid cell it sits in (the Android TV toolbar). A new button
 uses a mixin (`@use '…/styles/btn' as *;`), not its own colours.
 
 ### Empty States
@@ -399,7 +399,9 @@ Android TV, LG, Samsung, VIDAA and Android Phone share one shape:
 - header: `<app-list-header>` (`shared/components/app-list-header/`) — kicker, *Installed Apps*, the
   filter box (`<app-list-filter>` + `matches()`), the app count (`shown/total` while filtering) and
   Reload;
-- toolbar: one **Install** button (platform extras such as Mirror / Collect logs / Disconnect sit beside it);
+- toolbar: one **Install** button (platform extras such as Mirror / Collect logs / Disconnect sit beside it).
+  Android TV's is two rows, 112 px high: **Remote** · **Pair remote** above, **Screenshot** ·
+  **Collect logs** · **Install ▾** below (a 6-column, 470 px grid); the other platforms keep one row;
 - row: **Inspect** (not Android) · **Launch** · **Logs** (Android TV and Android Phone) · **Kill** ·
   **Remove**. VIDAA's Kill is its self-closing page, as before. There is no stress test anywhere any
   more.
@@ -614,6 +616,21 @@ TizenBrew, another sdb), the connect fails and the message says to close it.
 `stage_wgt` always writes to a temp file, even when the WGT needs no restructuring — signing
 rewrites the file in place and the source is the user's download. The temp file is deleted on every
 exit path.
+
+#### Remove And `[118, -11]` (an app of another author is already on the TV)
+
+`install failed[118, -11], reason: Author certificate not match` means an app with the same id is
+installed under a different author certificate (a Samsung Store build is re-signed by Samsung, so it
+always differs); a TV only updates an app signed by the same author. The app has to go first.
+`vd_appuninstall` / `pkgcmd -u` are undocumented, and web research on 2026-12-14 found no source that
+says they work on Store apps (Samsung says `sdb shell` is for partners only; developers report
+`sdb uninstall` stopped working on some 2021+ models). **Tried on a real TV the same day: it works.**
+On a UE55DU8000 (2024), the Store's Free TV 1.32.2 (`mQW7KpVv5g.FreeTV`) was removed by Remove's
+`vd_appuninstall` — `uninstall completed`, app count 21 → 20 (`live_uninstall`, ignored test).
+Older models or firmware may still refuse, so `tizen_uninstall` reads the TV's answer (a refusal comes
+back as ordinary output containing "fail", not as a shell error) and the page checks the app is gone
+from the list; either failure opens "Couldn't remove <app>" telling QA to delete it on the TV
+(Apps → Settings → app → Delete). The `-11` install message says Remove first, then the same fallback.
 
 #### Environment Icon At Install
 
@@ -841,13 +858,51 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
 
 #### Pair Remote
 
-**Pair remote** (Apps toolbar, beside Screenshot) opens the TV's own "add a remote / accessory" screen,
+**Pair remote** (Apps toolbar, top row beside Remote) opens the TV's own "add a remote / accessory" screen,
 which starts the TV searching for a new Bluetooth remote — QA need not reach Settings with the old one.
 `adb_open_remote_pairing` tries `am start` on `com.android.tv.settings/.accessories.AddAccessoryActivity`,
 then the `ADD_ACCESSORY_SETTINGS` action, then `android.settings.BLUETOOTH_SETTINGS`; `am start` prints
 `Error…` / `unable to resolve Intent` and still exits 0 when a target is missing, so the output decides.
 **Not yet tried on a real TV** (the Mi Stick is the one to test on); the activity name is Android TV Settings'.
 It is not the device-picker's *Scan devices*, which searches the network for a TV to add.
+
+#### Remote
+
+**Remote** (Apps toolbar, top row; enabled only while the TV is `connected`) opens a modal on-screen
+remote, `AndroidTvRemoteComponent` (`android-tv/remote/`), opened by `AndroidTvAppsComponent.openRemote()`.
+One popup at a time. It closes by itself when the connection leaves `connected`, when another TV
+becomes the open one, or when the page is left. Its layout reuses the Tizen remote's stylesheet.
+
+- **Keys:** every button is `adb shell cmd input keyevent KEYCODE_*` (`adb_key_event`). Keycodes
+  are validated as bare names (letters, digits, `_`; `bad_keycode`), because `adb shell` hands the
+  arguments to the TV's shell as one string. The **Settings** button is the exception: Google TV
+  ignores an injected `KEYCODE_SETTINGS`, so Rust runs `am start -a android.settings.SETTINGS` in its place.
+- **Text field:** `cmd input text` (`adb_input_text`): spaces sent as `%s`, the argument
+  single-quoted for the TV's shell. **ASCII only** — `input text` drops Hebrew and accents and still
+  exits 0, so `check_text` refuses them with a message ("English letters, digits and symbols only"),
+  and the text goes back into the field. Text that fails to send for any reason is put back too
+  (when the field is still empty).
+- **Speed and the Xiaomi finding:** `cmd input` answers in ~70 ms where the firmware has it; plain
+  `input` starts a new process and takes ~1 s, so it is the fallback when `cmd input` errors or prints
+  anything (`run_input`). The Xiaomi MiTV-AFKR0 (Android 11, Google TV) has no `cmd input`: it prints
+  `No shell command implementation.` to **stderr** and exits 0, so the command runs with `2>&1` — read
+  from stdout alone, that looked like a successful press and no button reached the TV.
+- **Batching:** presses made while one is in flight wait and then go together as one
+  `input keyevent A B C` (four keys: 1.2 s instead of 3.6 s on that TV). Order is kept; typed text
+  sits between the keys it was typed between.
+- **Keyboard** (while the popup is open, ignored while typing in the field): arrows, Enter (OK),
+  Backspace (Back), Home, Space (Play/Pause).
+
+Checked on the MiTV-AFKR0 on 2026-11-02: there is no Menu button, because nothing on Google TV
+answers `KEYCODE_MENU`. In FreeTV, Play/Pause opens the pause screen and Channel +/- the programme
+grid, while number keys, Rewind and Fast-forward do nothing on a live channel (FreeTV's choice; the
+same keys type into a text field). FreeTV sets `FLAG_SECURE`, so `screencap` of it is blank;
+`uiautomator dump` still shows which overlay is up.
+
+**Not tried:** the Mi Stick, the ATV14 TV, the two-row toolbar on a real TV, and the popup's
+Enter / Space while a popup button has focus. The popup was built and unit-tested on 2026-12-11
+(specs for the remote component and for the open / close logic in the apps component); its toolbar
+layout was measured in a browser only.
 
 #### Screenshot, Delete All, Reset
 
@@ -982,8 +1037,19 @@ releases is kept; Play Console (Test and release → Latest releases and bundles
 **Install.** `adb install -r -d` (`adb_install`'s `downgrade` flag). A retail TV
 (`ro.debuggable=0`) honours `-d` only for a debuggable app, so downgrading a release build still
 answers `INSTALL_FAILED_VERSION_DOWNGRADE`; a different signing key (store build over a CI one)
-answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Both make the dialog offer uninstall-and-install,
-which clears the app's data, so it asks first.
+answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Both open the same prompt, from **Install → From
+file**, a dropped file and **From library** alike (`install-refusal.ts`, `askToReplace` in
+`android-tv-apps.component.ts`): one short sentence of ours, no adb text, and three solid buttons —
+green **Downgrade, keep data**, red **Delete and install**, blue **Close** (focused, so Enter
+deletes nothing). Keep data is for a downgrade only; it runs `adb uninstall -k` (`adb_uninstall`'s
+`keep_data`), which removes the app but leaves its data, then installs the older file. A
+different signing key cannot keep data (Android keeps the old signature with the data and refuses
+again), so it offers Delete and Close only. If the install after a keep-data removal fails, the
+dialog says the app is gone from the TV and its data is kept. The buttons are the message
+dialog's `negativeStyle: 'danger'` / `alternativeStyle: 'success'` (`btn-safe` in `_btn.scss`).
+**Not tried on a real TV yet:** whether the login survives keep data depends on the app (Android
+Keystore keys, or an older build reading newer data). The phone page has its own copy of this
+prompt and was not changed.
 
 #### Firebase App Distribution
 
@@ -1097,6 +1163,20 @@ removed there on 2026-12-10, the Manage page's per-phone Logs save button stays)
 streams the whole device live (every app and the system, all lines kept in memory) and saves it to a
 file when QA clicks *I finished testing*.
 
+**Open manifest (Network tab, any platform).** The player (Media3 ExoPlayer on Android) fetches the DASH
+manifest itself, so it is **not** a call in the list; only the app's API calls (`HttpCurlLoggingInterceptor`)
+are. The address is in the `…/videos/playlist` response (`sources.DASH[0].src`, protocol-relative), and a call
+whose body has that shape gets an **Open manifest** button (`manifestUrl()` in `viewers.ts`, specced; reads
+the body with a pattern, since the logger can cut a long body). It opens the system browser, which usually
+*downloads* the `.mpd`. Checked on a Google TV Streamer on 2026-12-17 (FreeTV 2.4.0, channel 12): the manifest
+is `type="dynamic"`, `minimumUpdatePeriod` PT16S, and carries `UTCTiming` `urn:mpeg:dash:utc:http-head:2014`,
+which Media3 logged once as `E DashMediaSource: Unsupported UTC timing scheme` (PREVIEW player, not the MAIN
+one). **The button itself has not been clicked in the running app** — only the helper is unit-tested.
+The Network tab's filter bar also has a **Player** toggle (`isPlayerCall()`, `viewers.ts`, specced): it keeps only
+the calls that start or report playback — `…/videos/playlist`, `…/videos/player/…`, `…/types/VIDEO/sessions/…` and
+any `.livx` / `.m3u8` / `.mpd` URL — and combines with the search box. It filters the API calls only; the player's
+own lines (`PlayerAnalyticsMediator`, NPAW, `SkipPreventionHost`) are in the **Log** tab. Not tried in the running app.
+
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
 `device`. While a phone is `unauthorized`, `PhoneApprovalComponent` pops up — the same message as
@@ -1122,6 +1202,28 @@ two adb versions keep killing each other's server, which drops every connected T
 exits within 1.5 s is reported with its `ERROR` lines (its log goes to
 `$TMPDIR/scrcpy-<serial>.log`). Install: `brew install scrcpy`, `winget install --exact
 Genymobile.scrcpy`, `sudo apt install scrcpy` — <https://scrcpy.org/>.
+
+### Logs On Samsung And LG (Network + Console in the app)
+
+**Logs** on a Samsung or LG app row opens the same viewer Android TV uses (`LogViewerComponent`, Charles-style
+Network tab and a Log tab), in the app instead of the browser. **Inspect stays** for Elements and breakpoints. The
+routes are `/tizen/logs` and `/lg/logs`, with route data `feed: 'cdp'` and query params `host`, `port`, `name`, `match`.
+
+The feed is the DevTools protocol, not logcat (a web app writes no curl lines): `cdp-session.ts` reads the TV's
+`/json` list through the Tauri HTTP plugin (the TV sends no CORS headers), then opens the page's WebSocket from the
+webview (`csp` is `null`, as the old stress test did). `cdp.ts` (`CdpTranslator`, pure and specced) turns
+`Network.*`, `Runtime.consoleAPICalled` / `exceptionThrown` and `Log.entryAdded` into the viewer's `NetworkCall` /
+`LogLine`; `pickTarget` rewrites `localhost` in the WebSocket address to the TV's.
+
+- **Samsung:** Logs does the debug launch itself (`sdb.debug`, once: it restarts the app) and uses the port it returns.
+- **LG:** Logs launches the app, then attaches to port 9998. webOS lists the app id in the target's `description`
+  (`tv.freetv.portal.preprod`), not in the page URL, so `match` is the app id and `pickTarget` reads `description`.
+- **Capture starts at attach**; CDP does not replay earlier requests. Bodies of media (video, audio, image, font) are
+  not read, a body over 2 MB is cut, and a body the TV has already dropped is left empty. WebSockets, SSE and
+  worker or iframe requests are not captured. Levels map console to I / D / W / E, so the Log filter's V has nothing.
+- **Checked on 2026-12-17** against an LG at `192.168.50.52` (FreeTV preprod): Network list with headers, Log with
+  console lines, in the browser pane with a mocked Tauri layer. **Not tried:** the button in the real Tauri window,
+  Samsung on a TV, and Logs and Inspect open together.
 
 ### LG WebOS (Luna API)
 - **Connection:** SSH port 22 / 9922, Ed25519 key auth

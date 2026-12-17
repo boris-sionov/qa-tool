@@ -63,6 +63,13 @@
                   <span>Launch</span>
                 }
               </button>
+              @if (isDeveloperApp(pkg)) {
+                <button class="app-action secondary" type="button" aria-label="Logs"
+                        [disabled]="!!parent.launching" (click)="parent.openLogs(pkg.id, pkg.title)">
+                  <i class="bi bi-terminal"></i>
+                  <span>Logs</span>
+                </button>
+              }
               <button class="app-action warning" type="button" aria-label="Kill"
                       (click)="parent.killApp(pkg.id)">
                 <i class="bi bi-stop-fill"></i>

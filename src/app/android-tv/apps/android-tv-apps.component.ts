@@ -2,7 +2,7 @@ import {scanAndAddAndroidTv} from '../wizard/scan-add';
 import {matches} from '../../shared/components/list-filter/list-filter.component';
 import {AppConfig} from '../../../environments/environment';
 import {Component, OnDestroy, OnInit} from '@angular/core';
-import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
+import {NgbModal, NgbModalRef} from '@ng-bootstrap/ng-bootstrap';
 import {noop, Subscription} from 'rxjs';
 import {ConnectionCheckService} from '../../core/services/connection-check.service';
 import {AdbService, AdbPackageInfo} from '../../core/services/adb.service';
@@ -12,14 +12,13 @@ import {ProgressDialogComponent} from '../../shared/components/progress-dialog/p
 import {extractMessage} from '../../core/utils/error.utils';
 import {environmentIcon} from '../../shared/app-environment-icons';
 import {brandIcon} from '../../shared/app-brand-icons';
+import {AndroidTvRemoteComponent} from '../remote/android-tv-remote.component';
 import {CollectLogsComponent} from '../../shared/components/collect-logs/collect-logs.component';
 import {ApkLibraryComponent, LibraryPick} from '../library/apk-library.component';
 import {InstallSource} from '../../shared/components/install-menu/install-menu.component';
 import {PickerDevice} from '../../shared/components/device-picker/picker-device';
 import {DeviceStatus} from '../../shared/components/device-list/device-list.component';
-
-/** pm's answers when an APK cannot replace the installed app without an uninstall first. */
-const REPLACE_REFUSED = /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/;
+import {InstallRefusal, installRefusal, refusalDialog} from './install-refusal';
 
 @Component({
     selector: 'app-android-tv-apps',
@@ -42,6 +41,9 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
     private iconPaths = new Map<string, string>();
     /** An install is running — its dialog may have been closed with the X, so a second must not start. */
     private installing = false;
+    /** The open Remote popup, so a second click opens no second one and it can be closed with the TV. */
+    private remoteRef: NgbModalRef | null = null;
+    private remoteSerial: string | null = null;
 
     constructor(private adb: AdbService, public state: AdbStateService, private modalService: NgbModal,
                 private checks: ConnectionCheckService) {}
@@ -56,6 +58,22 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         ref.componentInstance.serial = this.serial;
         ref.componentInstance.deviceName = this.selected.name;
         ref.result.catch(noop);
+    }
+
+    /** The on-screen remote for the open TV. One at a time; it closes when the TV is no longer connected. */
+    openRemote(): void {
+        if (!this.selected || !this.serial || this.remoteRef) return;
+        const ref = this.modalService.open(AndroidTvRemoteComponent, {centered: true});
+        ref.componentInstance.device = this.selected;
+        ref.componentInstance.serial = this.serial;
+        this.remoteRef = ref;
+        this.remoteSerial = this.serial;
+        ref.result.catch(noop).finally(() => {
+            if (this.remoteRef === ref) {
+                this.remoteRef = null;
+                this.remoteSerial = null;
+            }
+        });
     }
 
     async screenshot(): Promise<void> {
@@ -126,6 +144,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         this.sub.add(this.state.selected$.subscribe(dev => this.selected = dev));
         this.sub.add(this.state.connection$.subscribe(conn => {
             this.connection = conn;
+            if (conn.status !== 'connected' || deviceSerial(conn.device) !== this.remoteSerial) this.remoteRef?.dismiss();
             this.connectionError = conn.status === 'failed' ? new Error(conn.error) : undefined;
             this.setPackages(null);
             this.packagesError = undefined;
@@ -137,6 +156,7 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.sub?.unsubscribe();
+        this.remoteRef?.dismiss();
     }
 
     get serial(): string | null {
@@ -222,15 +242,20 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         this.installing = true;
         const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const component = progress.componentInstance as ProgressDialogComponent;
+        const serial = this.serial;
         try {
             component.update('Installing on the TV', 50);
-            await this.adb.install(this.serial, path);
-            if (this.serial) this.state.invalidatePackages(this.serial);
+            try {
+                await this.adb.install(serial, path);
+            } catch (e) {
+                const installed = await this.replaceAfterRefusal(serial, path, e, () => this.adb.install(serial, path),
+                    percent => component.update('Installing on the TV', percent));
+                if (!installed) return;
+            }
+            this.state.invalidatePackages(serial);
             await this.loadPackages();
         } catch (e) {
-            MessageDialogComponent.open(this.modalService, {
-                title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
-            });
+            this.showInstallFailed(e);
         } finally {
             this.installing = false;
             progress.close(true);
@@ -251,12 +276,6 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
         const picker = this.modalService.open(ApkLibraryComponent, {size: 'lg', centered: true, scrollable: true});
         const pick: LibraryPick | null = await picker.result.catch(() => null);
         if (!pick || this.installing) return;
-        const label = pick.kind === 'store'
-            ? `Store ${pick.version}`
-            : pick.kind === 'firebase'
-                ? `Firebase ${pick.build.release.version} (${pick.build.release.build})`
-                : `${pick.build.label} ${pick.build.version}${/debug/i.test(pick.build.file) ? ' (debug)' : ''}`;
-
         this.installing = true;
         const progress = ProgressDialogComponent.open(this.modalService, {closable: true});
         const dialog = progress.componentInstance as ProgressDialogComponent;
@@ -268,35 +287,72 @@ export class AndroidTvAppsComponent implements OnInit, OnDestroy {
             try {
                 await this.adb.install(serial, path, true);
             } catch (e) {
-                const message = extractMessage(e, '');
-                if (!REPLACE_REFUSED.test(message)) throw e;
-                const {packageId} = await this.adb.apkManifest(path);
-                const confirm = MessageDialogComponent.open(this.modalService, {
-                    title: 'Uninstall first?',
-                    message: (message.includes('VERSION_DOWNGRADE')
-                        ? `The TV refused to downgrade ${packageId} to ${label} — Android allows that only for debug builds.`
-                        : `${label} is signed with a different key than the ${packageId} on the TV.`)
-                        + ' It installs after an uninstall, which also clears the app\'s data and login.',
-                    positive: 'Uninstall and install', positiveStyle: 'danger', negative: 'Cancel', autofocus: 'negative',
-                });
-                if (!await confirm.result.catch(() => false)) return;
-                dialog.update(TITLE, 75);
-                await this.adb.uninstall(serial, packageId);
-                dialog.update(TITLE, 85);
-                await this.adb.install(serial, path, true);
+                const installed = await this.replaceAfterRefusal(serial, path, e, () => this.adb.install(serial, path, true),
+                    percent => dialog.update(TITLE, percent));
+                if (!installed) return;
             }
             dialog.update(TITLE, 100);
             this.state.invalidatePackages(serial);
             await this.loadPackages(true);
         } catch (e) {
             dialog.fail();
-            MessageDialogComponent.open(this.modalService, {
-                title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
-            });
+            this.showInstallFailed(e);
         } finally {
             this.installing = false;
             progress.close(true);
         }
+    }
+
+    private showInstallFailed(e: unknown): void {
+        MessageDialogComponent.open(this.modalService, {
+            title: 'Failed to install', message: extractMessage(e, 'Failed to install'), positive: 'Close',
+        });
+    }
+
+    /**
+     * Android refused to put the APK over the app on the TV (a newer version, or another signing key).
+     * Asks what to do and, on Delete / Keep data, removes the app and runs `reinstall`.
+     * Resolves `false` when QA closed the prompt. Rethrows `error` when it was some other failure.
+     */
+    private async replaceAfterRefusal(serial: string, path: string, error: unknown, reinstall: () => Promise<void>,
+                                      progress: (percent: number) => void): Promise<boolean> {
+        const kind = installRefusal(extractMessage(error, ''));
+        if (!kind) throw error;
+        let packageId: string;
+        try {
+            ({packageId} = await this.adb.apkManifest(path));
+        } catch {
+            throw error;
+        }
+        const choice = await this.askToReplace(kind, packageId);
+        if (choice === 'close') return false;
+        progress(75);
+        await this.adb.uninstall(serial, packageId, choice === 'keep');
+        progress(85);
+        try {
+            await reinstall();
+        } catch (e) {
+            if (choice === 'keep') throw new Error(`${this.appName(packageId)} was removed from the TV, but the install failed. Its data is kept.`);
+            throw e;
+        }
+        return true;
+    }
+
+    /** What QA decides when an install is refused: keep the app's data, delete it, or leave it alone. */
+    private async askToReplace(kind: InstallRefusal, packageId: string): Promise<'keep' | 'delete' | 'close'> {
+        const {title, message} = refusalDialog(kind, this.appName(packageId));
+        const prompt = MessageDialogComponent.open(this.modalService, {
+            title, message, size: 'md', autofocus: 'positive',
+            positive: 'Close', positiveAction: () => 'close',
+            negative: 'Delete and install', negativeStyle: 'danger', negativeAction: () => 'delete',
+            ...(kind === 'downgrade' ? {alternative: 'Downgrade, keep data', alternativeStyle: 'success' as const, alternativeAction: () => 'keep'} : {}),
+        });
+        return await prompt.result.catch(() => 'close');
+    }
+
+    /** The app's name from the loaded list, else its package id. */
+    private appName(packageId: string): string {
+        return this.packages?.find(p => p.id === packageId)?.name ?? packageId;
     }
 
     /** Package ids being opened: the Launch button shows a spinner from the click until the TV has the app on screen. */

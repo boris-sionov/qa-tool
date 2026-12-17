@@ -3,19 +3,23 @@
   <div class="manager-toolbar bg-panel border-bottom">
     <app-device-chip [name]="selected.name" [status]="chipStatus" (back)="state.select(null)"></app-device-chip>
 
-    <!-- Install APK Button -->
-    <div class="install-btn-container">
-      <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="collectLogs()">
-        <i class="bi bi-terminal"></i> Collect logs
+    <div class="toolbar-actions">
+      <button type="button" class="toolbar-btn span-3" [disabled]="!serial || connection.status !== 'connected'"
+              (click)="openRemote()" title="Control the TV with an on-screen remote">
+        <i class="bi bi-controller"></i> Remote
       </button>
-      <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="screenshot()">
-        <i class="bi bi-camera"></i> Screenshot
-      </button>
-      <button type="button" class="collect-logs-btn" [disabled]="!serial" (click)="pairRemote()"
+      <button type="button" class="toolbar-btn span-3" [disabled]="!serial" (click)="pairRemote()"
               title="Opens the TV's own 'add a remote' screen, so a new remote can be paired">
         <i class="bi bi-broadcast"></i> Pair remote
       </button>
-      <app-install-menu [sources]="installSources" [disabled]="!serial" (choose)="install($event)"></app-install-menu>
+      <button type="button" class="toolbar-btn span-2" [disabled]="!serial" (click)="screenshot()">
+        <i class="bi bi-camera"></i> Screenshot
+      </button>
+      <button type="button" class="toolbar-btn span-2" [disabled]="!serial" (click)="collectLogs()">
+        <i class="bi bi-terminal"></i> Collect logs
+      </button>
+      <app-install-menu class="span-2" [fill]="true" [sources]="installSources" [disabled]="!serial"
+                        (choose)="install($event)"></app-install-menu>
     </div>
   </div>
   }

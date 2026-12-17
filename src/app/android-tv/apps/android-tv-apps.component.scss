@@ -33,8 +33,8 @@ $panel-strong: rgba(18, 30, 55, 0.88);
   overflow: visible !important;
   padding: 0 24px !important;
   margin: 0 !important;
-  min-height: 64px !important;
-  height: 64px !important;
+  min-height: 112px !important;
+  height: 112px !important;
   display: flex !important;
   flex-direction: row !important;
   align-items: center !important;
@@ -48,22 +48,31 @@ $panel-strong: rgba(18, 30, 55, 0.88);
     margin: 0 !important;
     padding: 0 !important;
   }
-}.install-btn-container {
-  flex: 0 1 auto;
+}
+
+// Two rows of six columns: Remote and Pair remote take three each, the lower three take two each.
+// Two classes and !important, because `.manager-toolbar > div` forces display: flex !important.
+.manager-toolbar .toolbar-actions {
+  display: grid !important;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(2, 40px);
+  gap: 8px;
+  width: 470px;
+  height: auto !important;
+  align-content: center;
+  flex: 0 0 auto;
   position: relative;
   z-index: 1;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: flex-end;
 
-  gap: 10px;
+  .span-3 { grid-column: span 3; }
+  .span-2 { grid-column: span 2; }
 
-  .collect-logs-btn { @include btn-base(40px); @include btn-secondary; }
-
-  .install-btn {
-    display: flex;
-    align-items: center;
+  .toolbar-btn {
+    @include btn-base(40px);
+    @include btn-secondary;
+    width: 100%;
     justify-content: center;
+    white-space: nowrap;
   }
 }.install-btn {
   white-space: nowrap;

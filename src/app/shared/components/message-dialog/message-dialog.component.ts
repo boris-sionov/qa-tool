@@ -16,9 +16,11 @@ export class MessageDialogComponent implements MessageDialogConfig {
     negative?: string;
     negativeDisabled?: boolean;
     negativeAction?: () => any;
+    negativeStyle?: NegativeStyle;
     alternative?: string;
     alternativeDisabled?: boolean;
     alternativeAction?: () => any;
+    alternativeStyle?: AlternativeStyle;
     autofocus?: 'positive' | 'negative' | 'alternative';
     positiveStyle?: ButtonStyle = 'primary';
     messageExtras?: Record<string, any>;
@@ -87,13 +89,22 @@ export class MessageDialogComponent implements MessageDialogConfig {
 }
 
 type ButtonStyle = 'danger' | 'primary';
+/** The side buttons are glass unless a dialog asks for a solid red or green one. */
+type NegativeStyle = 'secondary' | 'danger';
+type AlternativeStyle = 'secondary' | 'success';
 
 export interface MessageDialogConfig {
     title?: string;
     message: string | Type<any>;
     positive: string;
+    /** What the dialog resolves with when the button is clicked (default `true` / `false` / `null`). */
+    positiveAction?: () => any;
     negative?: string;
+    negativeStyle?: NegativeStyle;
+    negativeAction?: () => any;
     alternative?: string;
+    alternativeStyle?: AlternativeStyle;
+    alternativeAction?: () => any;
     cancellable?: boolean | (() => boolean | Promise<boolean>);
     autofocus?: 'positive' | 'negative' | 'alternative';
     positiveStyle?: ButtonStyle;

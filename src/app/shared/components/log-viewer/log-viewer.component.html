@@ -29,23 +29,24 @@
       <!-- The calls, newest at the bottom, like Charles' Sequence. -->
       <div class="list" [style.flex-basis.%]="listPct">
         <div class="cols head"><span>Code</span><span>Method</span><span>Host</span><span>Path</span><span>Start</span><span>Duration</span><span>Size</span><span>Status</span></div>
-        <div class="rows" #scroller>
+        <div class="rows" #scroller (keydown)="onRowKey($event)">
           @for (c of visibleCalls; track c.id) {
-            <button type="button" class="cols row" [class.sel]="selected === c" (click)="selected = c">
-              <span class="code" [class.bad]="c.status !== null && c.status >= 400">{{ c.status ?? '' }}</span>
+            <button type="button" class="cols row" [class.sel]="selected === c" (click)="pick(c, $event)">
+              <span class="code" [class.bad]="c.status !== null && (c.status === 0 || c.status >= 400)">{{ c.status ?? '' }}</span>
               <span class="m">{{ c.method }}</span>
               <span class="ell" [title]="host(c)">{{ host(c) }}</span>
               <span class="ell" [title]="c.url">{{ path(c) }}</span>
               <span>{{ start(c) }}</span>
               <span class="num">{{ c.ms === null ? '' : c.ms + ' ms' }}</span>
               <span class="num">{{ size(c) }}</span>
-              <span>{{ c.status === null ? 'Pending' : 'Complete' }}</span>
+              <span>{{ c.status === null ? 'Pending' : c.status === 0 ? 'Failed' : 'Complete' }}</span>
             </button>
           }
           @if (!visibleCalls.length) {
             <p class="empty pad">
               @if (calls.length) { No request matches the filter. }
               @else if (hasCurlLines) { Waiting for the next request… }
+              @else if (status === 'live' && feed === 'cdp') { No requests yet. Requests are listed from the moment Logs opened; use the app on the TV. }
               @else if (status === 'live') { No requests yet. Only the debug build logs its requests; use the app, or check the other build. }
               @else { Connecting… }
             </p>
@@ -63,6 +64,7 @@
             <button type="button" [class.on]="detail === 'contents'" (click)="detail = 'contents'">Contents</button>
             <span class="grow"></span>
             @if (copied) { <span class="flash">{{ copied }}</span> }
+            @if (manifestOf(c)) { <button type="button" class="mini" title="Opens the stream manifest this response points at, in the browser" (click)="openManifest(c)">Open manifest</button> }
             <button type="button" class="mini" (click)="copy(c.url, 'URL copied')">Copy URL</button>
             <button type="button" class="mini" (click)="copyCurl(c)">Copy cURL</button>
           </div>
@@ -159,14 +161,26 @@
     }
     <input id="logs-filter" type="search" [(ngModel)]="search" (ngModelChange)="refresh()"
            [placeholder]="tab === 'network' ? 'URL, method or status' : 'Search the log'">
+    @if (tab === 'network') {
+      <button type="button" class="tool" [attr.aria-pressed]="playerOnly" [class.active]="playerOnly"
+              title="Only the calls that start or report playback: playlist (with the manifest), player configuration, video session"
+              (click)="playerOnly = !playerOnly; refresh()">
+        <i class="bi bi-play-btn"></i>Player
+      </button>
+    }
     <button type="button" class="tool" (click)="paused = !paused">
       <i class="bi" [class.bi-pause-fill]="!paused" [class.bi-play-fill]="paused"></i>{{ paused ? 'Resume' : 'Pause' }}
     </button>
     <button type="button" class="tool" (click)="clear()"><i class="bi bi-trash"></i>Clear</button>
+    <button type="button" class="tool" (click)="save()" [disabled]="nothingToSave"
+            [title]="tab === 'network' ? 'Save every request to a file' : 'Save the whole log to a file'">
+      <i class="bi bi-download"></i>Save log
+    </button>
     <button type="button" class="tool" (click)="showSecrets = !showSecrets" [attr.aria-pressed]="showSecrets">
       <i class="bi" [class.bi-eye]="!showSecrets" [class.bi-eye-slash]="showSecrets"></i>
       {{ showSecrets ? 'Hide tokens' : 'Show tokens' }}
     </button>
+    @if (saved) { <span class="saved" [title]="saved">{{ saved }}</span> }
   </div>
 </ng-template>
 

@@ -217,5 +217,7 @@ $border-color: rgba(91, 159, 245, 0.2);
   &.positive-primary { @include btn-primary; }
   &.positive-danger { @include btn-danger-solid; }
   &.negative, &.alternative { @include btn-secondary; }
+  &.negative-danger { @include btn-danger-solid; }
+  &.alternative-success { @include btn-safe; }
 }
 

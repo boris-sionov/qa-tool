@@ -20,11 +20,14 @@ export interface InstallSource {
     imports: [NgClass, NgTemplateOutlet, NgbDropdownModule, SpinnerComponent],
     templateUrl: './install-menu.component.html',
     styleUrls: ['./install-menu.component.scss'],
+    host: {'[class.fill]': 'fill'},
 })
 export class InstallMenuComponent {
     @Input({required: true}) sources: InstallSource[] = [];
     @Input() disabled = false;
     /** An install is running: the button shows a spinner and "Installing…". */
     @Input() busy = false;
+    /** Fill the grid cell the button sits in (full width, 40 px high) instead of sizing to its label. */
+    @Input() fill = false;
     @Output() choose = new EventEmitter<string>();
 }

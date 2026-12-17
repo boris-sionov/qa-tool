@@ -1,6 +1,7 @@
 import {AppConfig} from '../../environments/environment';
 import {Component, Inject, OnDestroy, OnInit, Optional} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
+import {Router} from '@angular/router';
 import {firstValueFrom, noop, Observable, Subscription} from 'rxjs';
 import {Device, PackageInfo, RawPackageInfo} from '../types';
 import {AppManagerService, DeviceManagerService} from '../core/services';
@@ -45,6 +46,7 @@ export class AppsComponent implements OnInit, OnDestroy {
         private modalService: NgbModal,
         private appManager: AppManagerService,
         @Optional() @Inject(LgComponent) private lg: LgComponent | null,
+        private router: Router,
     ) {
     }
 
@@ -152,11 +154,12 @@ export class AppsComponent implements OnInit, OnDestroy {
     /** App id being launched: its Launch button shows a spinner while the TV accepts the command. */
     launching: string | null = null;
 
-    async launchApp(id: string): Promise<void> {
-        if (!this.device || this.launching) return;
+    async launchApp(id: string): Promise<boolean> {
+        if (!this.device || this.launching) return false;
         this.launching = id;
         try {
             await this.appManager.launch(this.device, id);
+            return true;
         } catch (e) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to launch app',
@@ -164,6 +167,7 @@ export class AppsComponent implements OnInit, OnDestroy {
                 error: e as Error,
                 positive: 'Close',
             });
+            return false;
         } finally {
             this.launching = null;
         }
@@ -172,6 +176,16 @@ export class AppsComponent implements OnInit, OnDestroy {
     killApp(id: string): void {
         if (!this.device) return;
         this.appManager.close(this.device, id).then(noop);
+    }
+
+    /**
+     * Logs: launches the app, then the in-app viewer attaches to the TV's inspector (port 9998, the one
+     * Inspect opens in the browser) and shows that page's requests and console.
+     */
+    async openLogs(id: string, title: string): Promise<void> {
+        const host = this.device?.host;
+        if (!host || !await this.launchApp(id)) return;
+        await this.router.navigate(['/lg/logs'], {queryParams: {host, port: 9998, name: title, match: id}});
     }
 
     inspectApp(): void {
