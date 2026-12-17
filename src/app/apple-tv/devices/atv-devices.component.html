@@ -1,0 +1,16 @@
+<div class="devices-page">
+  <app-manage-header title="Apple TV Devices" [subtitle]="subtitle" [scan]="false" (action)="act($event)"></app-manage-header>
+
+  @if (xcodeError) {
+    <app-error-card title="Xcode is required" [error]="xcodeError" (retry)="state.refresh()"></app-error-card>
+    <p class="text-center mt-3">
+      <a href="https://apps.apple.com/app/xcode/id497799835" appExternalLink><i class="bi bi-box-arrow-up-right"></i> Xcode on the App Store</a>
+    </p>
+  } @else if (state.devices === null) {
+    <app-loading-card></app-loading-card>
+  } @else if (rows.length === 0) {
+    <app-empty-state (add)="openPairing()"></app-empty-state>
+  } @else {
+    <app-device-list [devices]="rows" [statuses]="statuses" (pick)="openRow($event)"></app-device-list>
+  }
+</div>

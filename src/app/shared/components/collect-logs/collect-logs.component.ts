@@ -8,6 +8,15 @@ import {parseLine} from '../log-viewer/logcat';
 
 const SHOWN = 500;
 
+/** Where the lines come from; `null` means the stream ended. */
+export interface LogSource {
+    start(onLine: (line: string | null) => void): Promise<void>;
+    /** Ends the collection and discards it. */
+    stop(): Promise<void>;
+    /** For a source that records and hands the whole log over only when it ends (Apple TV): no live lines. */
+    finish?(): Promise<string[]>;
+}
+
 /** Collects the whole log of a TV or a phone for one bug: clear it, let QA reproduce, then save everything that came in. */
 @Component({
     selector: 'app-collect-logs',
@@ -21,6 +30,12 @@ export class CollectLogsComponent implements OnDestroy {
     deviceName = '';
     /** What the device is called in the dialog's text: 'TV' or 'phone'. */
     kind: 'TV' | 'phone' = 'TV';
+    /** Another device's log (Apple TV); without one, adb logcat of `serial`, cleared first. */
+    source?: LogSource;
+    /** Whether starting clears the device's log; a source that only streams new lines does not. */
+    clearsLog = true;
+    /** Middle part of the saved file's name. */
+    fileTag = 'logcat';
     phase: 'ask' | 'live' = 'ask';
     error = '';
     saving = false;
@@ -36,7 +51,11 @@ export class CollectLogsComponent implements OnDestroy {
 
     ngOnDestroy(): void {
         clearInterval(this.timer);
-        this.adb.logcatStop().catch(() => {});
+        this.logSource.stop().catch(() => {});
+    }
+
+    private get logSource(): LogSource {
+        return this.source ?? {start: l => this.adb.logcatStart(this.serial, '', l, true), stop: () => this.adb.logcatStop()};
     }
 
     async start(): Promise<void> {
@@ -44,13 +63,13 @@ export class CollectLogsComponent implements OnDestroy {
         this.phase = 'live';
         this.timer = setInterval(() => this.flush(), 250);
         try {
-            await this.adb.logcatStart(this.serial, '', l => {
+            await this.logSource.start(l => {
                 if (l === null) this.error ||= `The log stream ended — the ${this.kind} may have gone offline.`;
                 else { this.all.push(l); this.dirty = true; }
-            }, true);
+            });
         } catch (e) {
             clearInterval(this.timer);
-            this.error = extractMessage(e, 'Could not start logcat');
+            this.error = extractMessage(e, 'Could not start collecting logs');
             this.phase = 'ask';
         }
         this.cdr.detectChanges();
@@ -72,11 +91,12 @@ export class CollectLogsComponent implements OnDestroy {
     async finish(): Promise<void> {
         this.error = '';
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-        const path = await showSaveDialog({defaultPath: `${this.deviceName || (this.kind === 'TV' ? 'android-tv' : 'phone')}_logcat_${stamp}.txt`});
+        const path = await showSaveDialog({defaultPath: `${this.deviceName || (this.kind === 'TV' ? 'android-tv' : 'phone')}_${this.fileTag}_${stamp}.txt`});
         if (!path) return;
         this.saving = true;
         try {
-            await writeTextFile(path, this.all.join('\n') + '\n');
+            const lines = this.source?.finish ? await this.source.finish() : this.all;
+            await writeTextFile(path, lines.join('\n') + '\n');
             this.modal.close(path);
         } catch (e) {
             this.error = extractMessage(e, 'Could not save the log');

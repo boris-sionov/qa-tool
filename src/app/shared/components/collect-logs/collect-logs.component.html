@@ -8,8 +8,12 @@
 
   @if (phase === 'ask') {
     <div class="wizard-body">
-      <p class="warn"><i class="bi bi-exclamation-triangle-fill"></i>
-        Starting clears all the logs on the {{ kind }}.</p>
+      @if (clearsLog) {
+        <p class="warn"><i class="bi bi-exclamation-triangle-fill"></i>
+          Starting clears all the logs on the {{ kind }}.</p>
+      } @else {
+        <p class="hint">Only what the {{ kind }} logs from the moment you start is collected.</p>
+      }
       <p class="hint">Then reproduce the bug on the {{ kind }}. Its whole log (every app and the system) appears here as it happens,
         and you save it when you are done.</p>
       @if (error) { <p class="err">{{ error }}</p> }
@@ -20,17 +24,22 @@
     </div>
   } @else {
     <div class="wizard-body live">
-      <div class="status">● Collecting — {{ count }} lines</div>
-      <div class="raw" #scroller>
-        @for (l of shown; track $index) {
-          <div class="row lv-{{ l.level }}">{{ l.raw }}</div>
-        }
-      </div>
+      @if (source?.finish) {
+        <div class="status">● Recording — reproduce the bug on the {{ kind }} now. The log appears in the file when you finish.</div>
+      } @else {
+        <div class="status">● Collecting — {{ count }} lines</div>
+        <div class="raw" #scroller>
+          @for (l of shown; track $index) {
+            <div class="row lv-{{ l.level }}">{{ l.raw }}</div>
+          }
+        </div>
+      }
       @if (error) { <p class="err">{{ error }}</p> }
     </div>
     <div class="wizard-footer">
       <button type="button" class="wizard-btn secondary ms-auto" (click)="modal.dismiss()" [disabled]="saving">Close without saving</button>
-      <button type="button" class="wizard-btn primary" (click)="finish()" [disabled]="saving || !count">I finished testing</button>
+      <button type="button" class="wizard-btn primary" (click)="finish()" [disabled]="saving || (!count && !source?.finish)">
+        @if (saving) { <app-spinner size="sm" tone="inherit"/> } I finished testing</button>
     </div>
   }
 </div>

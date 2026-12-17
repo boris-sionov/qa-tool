@@ -8,6 +8,7 @@ import {SemVer} from 'semver';
 import {AdbStateService, deviceSerial} from '../android-tv/adb-state.service';
 import {TizenStateService, tizenSerial} from '../tizen/tizen-state.service';
 import {PhoneStateService} from '../android-phone/phone-state.service';
+import {AppleTvStateService} from '../apple-tv/apple-tv-state.service';
 import {DeviceManagerService} from '../core/services/device-manager.service';
 import {ReachabilityService} from '../core/services/reachability.service';
 import {PickerDevice} from '../shared/components/device-picker/picker-device';
@@ -51,6 +52,13 @@ const STAGES: Record<PlatformId, Stage> = {
             {label: 'Phone info', hint: 'Model, Android, battery', icon: 'info', path: 'info'},
         ],
     },
+    'apple-tv': {
+        primary: open,
+        actions: [
+            {label: 'Manage devices', hint: 'Apple TVs paired in Xcode', icon: 'tv', path: 'devices'},
+            {label: 'Device info', hint: 'Model, tvOS, serial', icon: 'info', path: 'info'},
+        ],
+    },
 };
 
 @Component({
@@ -69,7 +77,7 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
 
     constructor(private router: Router, private updates: UpdateService,
                 private adb: AdbStateService, private tizen: TizenStateService,
-                private phones: PhoneStateService, private lg: DeviceManagerService,
+                private phones: PhoneStateService, private appleTvs: AppleTvStateService, private lg: DeviceManagerService,
                 private reach: ReachabilityService) {
     }
 
@@ -130,6 +138,7 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
             case 'tizen': this.tizen.select(null); break;
             case 'lg': this.lg.select(null); break;
             case 'android-phone': this.phones.select(null); break;
+            case 'apple-tv': this.appleTvs.select(null); break;
         }
         this.open('apps');
     }

@@ -1,0 +1,23 @@
+{
+ "result": {
+  "deviceIdentifier": "531B4332-1CD9-511E-8F07-66880756C5A6",
+  "runningProcesses": [
+   {
+    "executable": "file:///Applications/PineBoard.app/PineBoard",
+    "processIdentifier": 40
+   },
+   {
+    "executable": "file:///private/var/containers/Bundle/Application/BF458D01-ECC2-42DE-8A9F-EF6A2B1A7CBD/FreeTV.app/FreeTV",
+    "processIdentifier": 402
+   },
+   {
+    "executable": "file:///private/var/containers/Bundle/Application/4BDA90DF-B0F6-4A0D-9240-55A156ED090D/TestFlight.app/PlugIns/TestFlightServiceExtension.appex/TestFlightServiceExtension",
+    "processIdentifier": 428
+   },
+   {
+    "executable": "file:///private/var/containers/Bundle/Application/8C8FB027-A8F6-4349-87DF-089BFA4E5496/FreeTV.app/FreeTV",
+    "processIdentifier": 515
+   }
+  ]
+ }
+}
