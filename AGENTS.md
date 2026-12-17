@@ -808,11 +808,13 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
   the port (`0 debug` / `0 was_debug` on a running app print nothing) and an app opened normally has no
   DevTools target at all (checked on a real TV, 2026-12-17; port 7014 on the TV is a blank system page,
   not the app). So the first call on an app that was opened normally kills and relaunches it in debug
-  mode. `tizen_debug` remembers that port per TV and app (`DEBUG_PORTS`) and, next time, asks
+  mode. `tizen_debug` remembers that port per TV and app (`DEBUG_PORTS`, also kept in
+  `<app cache>/tizen-debug-ports.json`, so it survives closing QA Tool) and, next time, asks
   `http://<tv>:<port>/json` whether it still answers; if so it returns the same port with **no restart**
   (19 ms, same page id, while a live channel was playing — `live_debug_reuse`, an ignored test). A closed
   port, a killed or normally relaunched app, or a port number taken by another app falls back to
-  kill + `0 debug`. LG has no such limit: its Inspect only opens the TV's always-on `:9998` inspector,
+  kill + `0 debug`. (A saved port that another, untracked debug launch has since taken would be reused
+  for the wrong app; rare, and the page that opens shows which app it is.) LG has no such limit: its Inspect only opens the TV's always-on `:9998` inspector,
   which lists every running dev app.
 - Tizen's `/json` returns `ws://localhost:PORT/...` — rewrite `localhost` to the actual TV IP before
   connecting the WebSocket.

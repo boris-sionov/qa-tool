@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, plugin::{Builder, TauriPlugin}, Runtime};
+use tauri::{AppHandle, Manager, plugin::{Builder, TauriPlugin}, Runtime};
 use super::no_window::NoWindow;
 
 use base64::Engine as _;
@@ -1121,6 +1121,44 @@ pub(crate) async fn tizen_launch(serial: String, app_id: String) -> Result<Strin
 static DEBUG_PORTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u16>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// Where the map is kept between runs of QA Tool (set once, by the first `tizen_debug`). The TV keeps
+/// an app in debug mode whether or not QA Tool is open, so the port is worth remembering across
+/// restarts; the probe in `debug_port_alive` decides whether it is still good.
+static DEBUG_PORTS_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn read_debug_ports(path: &std::path::Path) -> std::collections::HashMap<String, u16> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_debug_ports(path: &std::path::Path, ports: &std::collections::HashMap<String, u16>) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string(ports) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Points the map at its file and loads what an earlier run left there. Later calls do nothing.
+fn init_debug_ports(path: std::path::PathBuf) {
+    if DEBUG_PORTS_FILE.set(path.clone()).is_ok() {
+        if let Ok(mut ports) = DEBUG_PORTS.lock() {
+            for (key, port) in read_debug_ports(&path) {
+                ports.entry(key).or_insert(port);
+            }
+        }
+    }
+}
+
+fn save_debug_ports(ports: &std::collections::HashMap<String, u16>) {
+    if let Some(path) = DEBUG_PORTS_FILE.get() {
+        write_debug_ports(path, ports);
+    }
+}
+
 fn debug_key(serial: &str, app_id: &str) -> String {
     format!("{}|{app_id}", sdb_serial(serial))
 }
@@ -1131,7 +1169,9 @@ fn remembered_debug_port(serial: &str, app_id: &str) -> Option<u16> {
 
 fn forget_debug_port(serial: &str, app_id: &str) {
     if let Ok(mut ports) = DEBUG_PORTS.lock() {
-        ports.remove(&debug_key(serial, app_id));
+        if ports.remove(&debug_key(serial, app_id)).is_some() {
+            save_debug_ports(&ports);
+        }
     }
 }
 
@@ -1143,6 +1183,7 @@ fn remember_debug_port(serial: &str, app_id: &str, port: u16) {
     if let Ok(mut ports) = DEBUG_PORTS.lock() {
         ports.retain(|k, p| *p != port || !k.starts_with(&tv_prefix));
         ports.insert(key, port);
+        save_debug_ports(&ports);
     }
 }
 
@@ -1184,11 +1225,20 @@ pub(crate) async fn tizen_kill(serial: String, app_id: String) -> Result<String,
 }
 
 #[tauri::command]
-pub(crate) async fn tizen_debug(
+pub(crate) async fn tizen_debug<R: Runtime>(
+    app: AppHandle<R>,
     serial: String,
     app_id: String,
     #[allow(non_snake_case)] runtimeId: Option<String>,
 ) -> Result<u16, Error> {
+    if let Ok(dir) = app.path().app_cache_dir() {
+        init_debug_ports(dir.join("tizen-debug-ports.json"));
+    }
+    debug_launch(serial, app_id, runtimeId).await
+}
+
+/// The body of `tizen_debug`: reuse a live debug port, else relaunch the app in debug mode.
+async fn debug_launch(serial: String, app_id: String, #[allow(non_snake_case)] runtimeId: Option<String>) -> Result<u16, Error> {
     // Already running in debug mode (an earlier Inspect or Logs): attach to its port, no restart.
     if let Some(port) = remembered_debug_port(&serial, &app_id) {
         let host = sdb_serial(&serial);
@@ -2726,6 +2776,20 @@ mod debug_port_tests {
     }
 
     #[test]
+    fn the_map_survives_a_restart_through_its_file() {
+        let path = std::env::temp_dir().join(format!("qa-tool-debug-ports-{}.json", std::process::id()));
+        let mut ports = std::collections::HashMap::new();
+        ports.insert("10.0.0.5:26101|a.One".to_owned(), 40010u16);
+        write_debug_ports(&path, &ports);
+        assert_eq!(read_debug_ports(&path), ports);
+        // a missing or damaged file is an empty map, never an error
+        std::fs::write(&path, "not json").unwrap();
+        assert!(read_debug_ports(&path).is_empty());
+        let _ = std::fs::remove_file(&path);
+        assert!(read_debug_ports(&path).is_empty());
+    }
+
+    #[test]
     fn a_reused_port_number_drops_the_app_that_held_it() {
         remember_debug_port("10.0.0.3", "a.Old", 40002);
         remember_debug_port("10.0.0.3", "a.New", 40002);
@@ -2739,8 +2803,8 @@ mod debug_port_tests {
     /// Against a real TV whose app was already started in debug mode:
     /// `TIZEN_TV=192.168.50.55 TIZEN_APP=kY6012WvBv.FreeTVpreprod TIZEN_DEBUG_PORT=34131 \
     ///  cargo test -p qa-tool live_debug_reuse -- --ignored --nocapture`
-    /// Passes when `tizen_debug` hands back that port and the page behind it is the same one
-    /// (same target id), i.e. nothing was killed or relaunched.
+    /// Passes when `debug_launch` hands back that port, read from the file, and the page behind it is
+    /// the same one (same target id), i.e. nothing was killed or relaunched.
     #[tokio::test]
     #[ignore]
     async fn live_debug_reuse() {
@@ -2753,9 +2817,14 @@ mod debug_port_tests {
         let url = format!("http://{tv}:{port}/json");
         let before = target_id(reqwest::get(&url).await.unwrap().text().await.unwrap());
 
-        remember_debug_port(&tv, &app, port);
+        // As after a restart of QA Tool: nothing in memory, the port only in the file a previous run left.
+        let file = std::env::temp_dir().join(format!("qa-tool-live-ports-{}.json", std::process::id()));
+        let mut saved = std::collections::HashMap::new();
+        saved.insert(debug_key(&tv, &app), port);
+        write_debug_ports(&file, &saved);
+        init_debug_ports(file.clone());
         let started = Instant::now();
-        let got = tizen_debug(tv.clone(), app.clone(), None).await.unwrap();
+        let got = debug_launch(tv.clone(), app.clone(), None).await.unwrap();
         let took = started.elapsed();
 
         let after = target_id(reqwest::get(&url).await.unwrap().text().await.unwrap());
@@ -2763,6 +2832,7 @@ mod debug_port_tests {
         assert_eq!(got, port);
         assert_eq!(before, after, "the page was replaced: the app restarted");
         assert!(took < Duration::from_secs(2), "a restart takes longer than a probe");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[tokio::test]
