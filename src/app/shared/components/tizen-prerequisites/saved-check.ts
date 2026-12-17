@@ -28,6 +28,34 @@ export function saveCheck(result: TizenPrerequisites, at = Date.now()): SavedChe
     return saved;
 }
 
+const READY_KEY = 'smart-tv-qa-tizen-ready';
+
+/**
+ * Whether the last check, quiet or in the list, found everything installed. Remembered across app
+ * starts so Samsung opens at once; it is re-checked in the background, and a miss clears it.
+ */
+export function loadReady(): boolean {
+    try {
+        return localStorage.getItem(READY_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+export function saveReady(ready: boolean): void {
+    try {
+        if (ready) localStorage.setItem(READY_KEY, '1');
+        else localStorage.removeItem(READY_KEY);
+    } catch {
+        // Not remembering only costs one background check.
+    }
+}
+
+/** Whether every row of a check passed. */
+export function allInstalled(result: TizenPrerequisites): boolean {
+    return result.checks.length > 0 && result.checks.every(c => c.status !== 'fail');
+}
+
 /**
  * The rows of `next` that differ from `previous`, keyed by id, with the row as it was — `null` for
  * a row the previous check did not have. Nothing when there was no previous check.

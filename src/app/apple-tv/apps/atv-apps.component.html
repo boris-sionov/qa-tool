@@ -18,7 +18,7 @@
 
   <div class="p-4 flex-fill overflow-auto">
     @if (appsError) {
-      <app-error-card [title]="selected?.connected === false ? 'Cannot reach ' + selected!.name : 'Unable to get installed apps'" [error]="appsError" (retry)="retry()"></app-error-card>
+      <app-error-card [title]="selected?.connected === false ? 'Cannot reach ' + selected!.name : 'Unable to get installed apps'" [error]="appsError" [check]="checkConnection" (retry)="retry()"></app-error-card>
     } @else if (!selected) {
       @if (state.error && state.devices === null) {
         <app-error-card title="Xcode is required" [error]="$any({message: state.error})" (retry)="state.refresh()"></app-error-card>

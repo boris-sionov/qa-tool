@@ -331,8 +331,8 @@ transparent), used by the home page and beside every platform shell (Android TV,
 VIDAA, Android Phone). A Home tile heads the rail (it opens `/`); a shell passes `active` and `compact` (smaller tiles).
 
 The home page (`platform-selector/`) opens on an overview — what the tool does, in four lines, and the
-five logos to start from — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
-saved devices of Android TV, Samsung and LG (phones are plugged in, not saved; VIDAA has none). **Choose
+platform logos to start from (five, six on a Mac) — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
+saved devices of Android TV, Samsung and LG, or the Apple TVs paired in Xcode (devicectl is asked when the stage opens; the dot is its `connected`). Phones are plugged in, not saved; VIDAA has none. **Choose
 a device** clears that platform's selection and opens its Apps page, which shows the device list — it
 never opens a device. A saved device on the stage is a button: it picks that device and opens its Apps.
 Each row carries a status dot (see Device Picker).
@@ -343,7 +343,7 @@ One set, `src/styles/_btn.scss` (mixins `btn-base`, `btn-primary`, `btn-secondar
 `btn-danger-solid`, `btn-warning`, `btn-success`, `btn-ghost`, `btn-sm`). Bootstrap's `.btn-*` classes
 are restyled with them in `styles/buttons.scss`; the app-list row buttons (`.app-action`: Inspect
 secondary, Launch primary, Kill warning, Remove danger) and every local family (`.wizard-btn`,
-`.device-btn`, `.add-device-btn`, `.dialog-btn`, `.editor-btn`, …) include them too. Every platform's apps page has the **one Install button** (`<app-install-menu>`, `shared/components/install-menu/`): with several sources (file, APK library, Confluence) it opens a menu of them, with one it installs directly. A new button
+`.device-btn`, `.add-device-btn`, `.dialog-btn`, `.editor-btn`, …) include them too. Every platform's apps page has the **one Install button** (`<app-install-menu>`, `shared/components/install-menu/`): with several sources (file, APK library, Confluence) it opens a menu of them, with one it installs directly; its `fill` input stretches it to the grid cell it sits in (the Android TV toolbar). A new button
 uses a mixin (`@use '…/styles/btn' as *;`), not its own colours.
 
 ### Empty States
@@ -376,7 +376,9 @@ button), `md` (cards, dialog headers), `lg`; `center` puts it in the middle of t
 the page and never blocking a click; `caption` adds the word under it without taking over the window
 (for the middle of a dialog); `tone="inherit"` takes the text colour, for buttons. **The word is
 always "Loading"** — there is no label input; what is loading is clear from where the spinner is.
-`<app-loading-card>` is `lg` + `center`. Do not add another spinner. Standalone components must
+`<app-loading-card>` is `lg` + `center`. The light makes one lap in 1.5 s and is **not** slowed by
+`prefers-reduced-motion`: it used to run at 6 s there, and Windows reports "reduce" whenever animation
+effects are off (remote desktop, power saver, some VMs), so on those PCs every spinner looked stuck. Do not add another spinner. Standalone components must
 import `SpinnerComponent`; modules get it through `SharedModule`.
 
 ### Route Structure
@@ -401,7 +403,9 @@ Android TV, LG, Samsung, VIDAA and Android Phone share one shape:
 - header: `<app-list-header>` (`shared/components/app-list-header/`) — kicker, *Installed Apps*, the
   filter box (`<app-list-filter>` + `matches()`), the app count (`shown/total` while filtering) and
   Reload;
-- toolbar: one **Install** button (platform extras such as Mirror / Collect logs / Disconnect sit beside it);
+- toolbar: one **Install** button (platform extras such as Mirror / Collect logs / Disconnect sit beside it).
+  Android TV's is two rows, 112 px high: **Remote** · **Pair remote** above, **Screenshot** ·
+  **Collect logs** · **Install ▾** below (a 6-column, 470 px grid); the other platforms keep one row;
 - row: **Inspect** (not Android) · **Launch** · **Logs** (Android TV and Android Phone) · **Kill** ·
   **Remove**. VIDAA's Kill is its self-closing page, as before. There is no stress test anywhere any
   more.
@@ -488,7 +492,7 @@ platform its own header or cards:
 - `<app-device-list>` (`shared/components/device-list/`): one compact row per saved device — status dot, name,
   address. **A click on a row opens the device** (`openDevice`: select it, go to `/<platform>/apps`, as the Home
   stage does). On hover a row shows Edit (the one `EditDeviceComponent` dialog), Disconnect and Delete; they never
-  open the device. Each hover button shows only when the page binds its output (Apple TV binds none: the
+  open the device. Each hover button shows only when the page binds its output (Apple TV binds only Check connection: the
   pairing is Xcode's). There is no inline editing (tried on 2026-12-03 and dropped: Edit stays the regular dialog).
   Without `[statuses]` the list probes each port (`ReachabilityService`), so the dot means
   "the port answers"; Android TV passes adb's states. Do not use it for picking (that is `<app-device-picker>`).
@@ -497,8 +501,8 @@ platform its own header or cards:
 connected to this TV?" with a verdict (`ok`, title, and why not), per platform, using each platform's own protocol rather
 than a port probe: LG runs `echo ok` over SSH (port check first, 10 s cap, key/passphrase refusals named), Samsung does
 the SDB CNXN handshake (`sdb.connect`; a refusal names the other programs that may hold the TV's one session), Android TV
-asks adb what it holds (`liveStates`) and never runs `adb connect`. It is on the Manage rows (hover, pulse icon, result in a
-dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the three Apps pages).
+asks adb what it holds (`liveStates`) and never runs `adb connect`, Apple TV asks devicectl for the TV's details (`atv_device_info`, which also wakes an idle TV). It is on the Manage rows (hover, pulse icon, result in a
+dialog) and as a **Check connection** button in `<app-error-card>` when a page passes `[check]` (the four Apps pages).
 A check from a Manage row also sets that row's status dot (`DeviceListComponent.mark`, verdict `status`: green, hollow, or amber
 for Allow); it stays until the list's `statuses` change (a new scan) or the device set changes.
 LG and Samsung must connect to find out, so a successful LG check leaves its SSH session in the pool.
@@ -619,6 +623,21 @@ TizenBrew, another sdb), the connect fails and the message says to close it.
 rewrites the file in place and the source is the user's download. The temp file is deleted on every
 exit path.
 
+#### Remove And `[118, -11]` (an app of another author is already on the TV)
+
+`install failed[118, -11], reason: Author certificate not match` means an app with the same id is
+installed under a different author certificate (a Samsung Store build is re-signed by Samsung, so it
+always differs); a TV only updates an app signed by the same author. The app has to go first.
+`vd_appuninstall` / `pkgcmd -u` are undocumented, and web research on 2026-12-14 found no source that
+says they work on Store apps (Samsung says `sdb shell` is for partners only; developers report
+`sdb uninstall` stopped working on some 2021+ models). **Tried on a real TV the same day: it works.**
+On a UE55DU8000 (2024), the Store's Free TV 1.32.2 (`mQW7KpVv5g.FreeTV`) was removed by Remove's
+`vd_appuninstall` — `uninstall completed`, app count 21 → 20 (`live_uninstall`, ignored test).
+Older models or firmware may still refuse, so `tizen_uninstall` reads the TV's answer (a refusal comes
+back as ordinary output containing "fail", not as a shell error) and the page checks the app is gone
+from the list; either failure opens "Couldn't remove <app>" telling QA to delete it on the TV
+(Apps → Settings → app → Delete). The `-11` install message says Remove first, then the same fallback.
+
 #### Environment Icon At Install
 
 The badged icon goes *into the package*, replacing the entry `config.xml` names in `<icon src>`,
@@ -669,8 +688,14 @@ badge. Giving it one needs an unbadged 2.0 base.
 #### Prerequisites Check
 
 Entering Samsung runs `tizen_check_prerequisites` quietly (`TizenRequirementsService.autoCheck`):
-once per app start when everything is there, on every entry while something is missing. The first
-time it finds something missing it opens the list. **Requirements**, next to Add New Device on the
+once per app start when everything is there, on every entry while something is missing. Something
+missing opens the list **on every entry**, until the last tool is installed (the list says so, and
+numbers the install cards, each saying what to download, from where and how; the app downloads
+nothing itself — there is no Download button, only links QA opens on purpose). Everything installed is remembered in
+`localStorage` `smart-tv-qa-tizen-ready` (`saved-check.ts`), so Samsung opens at once; the quiet check
+still runs once per start behind it, and a miss clears the flag and brings the list back. The list's
+own check updates the flag too, and its **Continue** button replaces Close once everything passes.
+**Requirements**, next to Add New Device on the
 Samsung Manage page, opens it any time, and turns amber while something is missing. The dialog also opens Tizen Studio's **Device Manager** and **Certificate
 Manager** (on macOS through `open` on their `.app` bundles — the bare binaries the code used to
 start are not there, or not executable).
@@ -745,9 +770,25 @@ Java ignores `$HOME`); Windows and Linux use the same flags (`package-manager-cl
 took about 3 minutes (422 MB) and printed only `Setting up the jdk in temp folder`; afterwards `tizen version` →
 `Tizen CLI 2.5.25`, `tools\sdb.exe version` → `4.2.25`, and `jdk\bin\java.exe -version` → OpenJDK 1.8.0_242
 (`sdk.info` has no `JDK_PATH`, so the check falls back to `<studio>\jdk`). `%USERPROFILE%` is Command Prompt
-syntax — PowerShell fails on it, so the guide uses `$env:USERPROFILE`. The optional Certificate Manager step
-and Linux were not run. Signing and installing a WGT from that install was not tried — the TV Extensions
-are not in it.
+syntax — PowerShell fails on it, so the guide uses `$env:USERPROFILE`. Linux was not run. Signing and
+installing a WGT from that install was not tried — the TV Extensions are not in it.
+
+**The optional Certificate Manager step failed on Windows on 2026-12-02 (`Network disconnected`), and it was
+not the network.** `package-manager-cli.exe` (0.5.64) needs an administrator PowerShell
+(`The requested operation requires elevation` otherwise) and `C:\tizen-studio\jdk\bin` on the PATH. Its
+log (`%LOCALAPPDATA%\.package-manager\install-log\package-manager\`) shows the real cause: it downloads
+`http://download.tizen.org/sdk/tizenstudio/distribution.info`, plain http, and `Expected file size => -1`.
+`download.tizen.org` now sits behind Cloudflare and answers every file with `Transfer-Encoding: chunked` and
+no `Content-Length` (curl, three tries); the same URL downloaded fine on 2026-12-01 (`Download Size: 174`),
+over the same Wi-Fi, no proxy. Ruled out: a Windows-ROOT trust store
+(`JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT` changes nothing — the request is http, not
+TLS) and a system proxy (none set). **Workaround that worked (2026-12-02):** a local Node HTTP proxy
+that downloads each file in full and serves it with an exact `Content-Length` and Range support, with
+Java pointed at it (`JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=8899`) — a fresh CLI
+install plus `install --accept-license Certificate-Manager,cert-add-on` got through the update step and
+into Certificate-Manager with no proxy errors (the final result was not seen when this was written).
+It is not in the repo (a one-off script); the in-app guide still says to retry later. `install X`
+first updates every installed package that has a newer version, which is why the download is large.
 
 **Creating a Samsung certificate has no CLI.** The Samsung extension is only an Eclipse plugin
 (`org.tizen.common.cert_*.jar`) that signs in through `account.samsung.com` in a browser and asks
@@ -804,8 +845,20 @@ resolves the profile per install instead:
 DUID comparison is containment-based (`0 duid` can echo more than the bare id) and case-insensitive.
 
 #### Stress Test / CDP
-- Launch via `sdb.debug(serial, tizenId)` — launches the app AND returns the CDP port. Never call
-  `debug()` again after waiting — it restarts the app.
+- Launch via `sdb.debug(serial, tizenId)` — launches the app AND returns the CDP port.
+- **`sdb.debug` (Inspect, and anything else that asks for the port) restarts the app only when it has
+  to.** A Tizen app has a DevTools port only if it was *launched* with `0 debug`; the TV never repeats
+  the port (`0 debug` / `0 was_debug` on a running app print nothing) and an app opened normally has no
+  DevTools target at all (checked on a real TV, 2026-12-17; port 7014 on the TV is a blank system page,
+  not the app). So the first call on an app that was opened normally kills and relaunches it in debug
+  mode. `tizen_debug` remembers that port per TV and app (`DEBUG_PORTS`, also kept in
+  `<app cache>/tizen-debug-ports.json`, so it survives closing QA Tool) and, next time, asks
+  `http://<tv>:<port>/json` whether it still answers; if so it returns the same port with **no restart**
+  (19 ms, same page id, while a live channel was playing — `live_debug_reuse`, an ignored test). A closed
+  port, a killed or normally relaunched app, or a port number taken by another app falls back to
+  kill + `0 debug`. (A saved port that another, untracked debug launch has since taken would be reused
+  for the wrong app; rare, and the page that opens shows which app it is.) LG has no such limit: its Inspect only opens the TV's always-on `:9998` inspector,
+  which lists every running dev app.
 - Tizen's `/json` returns `ws://localhost:PORT/...` — rewrite `localhost` to the actual TV IP before
   connecting the WebSocket.
 - Verification selector: `h1.metadata__title`.
@@ -845,13 +898,51 @@ DUID comparison is containment-based (`0 duid` can echo more than the bare id) a
 
 #### Pair Remote
 
-**Pair remote** (Apps toolbar, beside Screenshot) opens the TV's own "add a remote / accessory" screen,
+**Pair remote** (Apps toolbar, top row beside Remote) opens the TV's own "add a remote / accessory" screen,
 which starts the TV searching for a new Bluetooth remote — QA need not reach Settings with the old one.
 `adb_open_remote_pairing` tries `am start` on `com.android.tv.settings/.accessories.AddAccessoryActivity`,
 then the `ADD_ACCESSORY_SETTINGS` action, then `android.settings.BLUETOOTH_SETTINGS`; `am start` prints
 `Error…` / `unable to resolve Intent` and still exits 0 when a target is missing, so the output decides.
 **Not yet tried on a real TV** (the Mi Stick is the one to test on); the activity name is Android TV Settings'.
 It is not the device-picker's *Scan devices*, which searches the network for a TV to add.
+
+#### Remote
+
+**Remote** (Apps toolbar, top row; enabled only while the TV is `connected`) opens a modal on-screen
+remote, `AndroidTvRemoteComponent` (`android-tv/remote/`), opened by `AndroidTvAppsComponent.openRemote()`.
+One popup at a time. It closes by itself when the connection leaves `connected`, when another TV
+becomes the open one, or when the page is left. Its layout reuses the Tizen remote's stylesheet.
+
+- **Keys:** every button is `adb shell cmd input keyevent KEYCODE_*` (`adb_key_event`). Keycodes
+  are validated as bare names (letters, digits, `_`; `bad_keycode`), because `adb shell` hands the
+  arguments to the TV's shell as one string. The **Settings** button is the exception: Google TV
+  ignores an injected `KEYCODE_SETTINGS`, so Rust runs `am start -a android.settings.SETTINGS` in its place.
+- **Text field:** `cmd input text` (`adb_input_text`): spaces sent as `%s`, the argument
+  single-quoted for the TV's shell. **ASCII only** — `input text` drops Hebrew and accents and still
+  exits 0, so `check_text` refuses them with a message ("English letters, digits and symbols only"),
+  and the text goes back into the field. Text that fails to send for any reason is put back too
+  (when the field is still empty).
+- **Speed and the Xiaomi finding:** `cmd input` answers in ~70 ms where the firmware has it; plain
+  `input` starts a new process and takes ~1 s, so it is the fallback when `cmd input` errors or prints
+  anything (`run_input`). The Xiaomi MiTV-AFKR0 (Android 11, Google TV) has no `cmd input`: it prints
+  `No shell command implementation.` to **stderr** and exits 0, so the command runs with `2>&1` — read
+  from stdout alone, that looked like a successful press and no button reached the TV.
+- **Batching:** presses made while one is in flight wait and then go together as one
+  `input keyevent A B C` (four keys: 1.2 s instead of 3.6 s on that TV). Order is kept; typed text
+  sits between the keys it was typed between.
+- **Keyboard** (while the popup is open, ignored while typing in the field): arrows, Enter (OK),
+  Backspace (Back), Home, Space (Play/Pause).
+
+Checked on the MiTV-AFKR0 on 2026-11-02: there is no Menu button, because nothing on Google TV
+answers `KEYCODE_MENU`. In FreeTV, Play/Pause opens the pause screen and Channel +/- the programme
+grid, while number keys, Rewind and Fast-forward do nothing on a live channel (FreeTV's choice; the
+same keys type into a text field). FreeTV sets `FLAG_SECURE`, so `screencap` of it is blank;
+`uiautomator dump` still shows which overlay is up.
+
+**Not tried:** the Mi Stick, the ATV14 TV, the two-row toolbar on a real TV, and the popup's
+Enter / Space while a popup button has focus. The popup was built and unit-tested on 2026-12-11
+(specs for the remote component and for the open / close logic in the apps component); its toolbar
+layout was measured in a browser only.
 
 #### Screenshot, Delete All, Reset
 
@@ -954,6 +1045,11 @@ APKs as nginx-autoindex JSON, `PUT /<name>.apk` uploads (409 unless `?overwrite=
 the server's Tailscale address only, and adds an `@reboot` line to the user's crontab (the user
 has no sudo and no lingering, so a systemd user unit would stop at logout). The client also reads
 plain nginx/Apache/`python3 -m http.server` listings, which cannot take uploads.
+**If the dialog says "The library is not answering" while Tailscale is up:** the server is reachable
+but the process is down (`nc -zv freetv-server 8090` → refused, `nc -zv freetv-server 22` → ok).
+Re-run the install script. Until 2026-12-14 the script silently wrote an *empty* crontab on a server
+whose crontab was empty (`grep -v` exit 1 under `set -e`), so the `@reboot` line never existed and
+the library stayed down after the server's first reboot (it died ~2 Dec 2026, found 14 Dec).
 
 **Commands** (`plugins/apk_library.rs`, on `adb-manager`): `apk_library_list`,
 `apk_library_fetch` (downloads to the app cache, `apk-library/`), `apk_library_upload`,
@@ -986,8 +1082,19 @@ releases is kept; Play Console (Test and release → Latest releases and bundles
 **Install.** `adb install -r -d` (`adb_install`'s `downgrade` flag). A retail TV
 (`ro.debuggable=0`) honours `-d` only for a debuggable app, so downgrading a release build still
 answers `INSTALL_FAILED_VERSION_DOWNGRADE`; a different signing key (store build over a CI one)
-answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Both make the dialog offer uninstall-and-install,
-which clears the app's data, so it asks first.
+answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Both open the same prompt, from **Install → From
+file**, a dropped file and **From library** alike (`install-refusal.ts`, `askToReplace` in
+`android-tv-apps.component.ts`): one short sentence of ours, no adb text, and three solid buttons —
+green **Downgrade, keep data**, red **Delete and install**, blue **Close** (focused, so Enter
+deletes nothing). Keep data is for a downgrade only; it runs `adb uninstall -k` (`adb_uninstall`'s
+`keep_data`), which removes the app but leaves its data, then installs the older file. A
+different signing key cannot keep data (Android keeps the old signature with the data and refuses
+again), so it offers Delete and Close only. If the install after a keep-data removal fails, the
+dialog says the app is gone from the TV and its data is kept. The buttons are the message
+dialog's `negativeStyle: 'danger'` / `alternativeStyle: 'success'` (`btn-safe` in `_btn.scss`).
+**Not tried on a real TV yet:** whether the login survives keep data depends on the app (Android
+Keystore keys, or an older build reading newer data). The phone page has its own copy of this
+prompt and was not changed.
 
 #### Firebase App Distribution
 
@@ -1101,6 +1208,29 @@ removed there on 2026-12-10, the Manage page's per-phone Logs save button stays)
 streams the whole device live (every app and the system, all lines kept in memory) and saves it to a
 file when QA clicks *I finished testing*.
 
+**Open manifest (Network tab, any platform).** The player (Media3 ExoPlayer on Android) fetches the DASH
+manifest itself, so it is **not** a call in the list; only the app's API calls (`HttpCurlLoggingInterceptor`)
+are. The address is in the `…/videos/playlist` response (`sources.DASH[0].src`, protocol-relative), and a call
+whose body has that shape gets an **Open manifest** button (`manifestUrl()` in `viewers.ts`, specced; reads
+the body with a pattern, since the logger can cut a long body). It opens the system browser, which usually
+*downloads* the `.mpd`. Checked on a Google TV Streamer on 2026-12-17 (FreeTV 2.4.0, channel 12): the manifest
+is `type="dynamic"`, `minimumUpdatePeriod` PT16S, and carries `UTCTiming` `urn:mpeg:dash:utc:http-head:2014`,
+which Media3 logged once as `E DashMediaSource: Unsupported UTC timing scheme` (PREVIEW player, not the MAIN
+one). **The button itself has not been clicked in the running app** — only the helper is unit-tested.
+
+**Arrow keys and Save log (every platform's viewer, `LogViewerComponent`).** Checked in the running app on
+2026-12-17 (Samsung / LG).
+- **Up / Down move the selection** in the Network list to the previous / next request instead of scrolling it; Home /
+  End jump to the first / last (`nextRow()`, `viewers.ts`, specced; `onRowKey` on the `.rows` box). A click on a row
+  also focuses it (`pick()`): WebKit does not focus a button on click, so without that the keys never reach the list.
+  Rows keep their DOM node across the 250 ms refresh (`track c.id`), so the focus survives new requests.
+- **Save log** (filter bar, beside Show tokens) opens the save dialog (`plugin-dialog` + `plugin-fs`, as Collect logs
+  does) and writes **what the open tab lists, all of it, not only what the filter leaves**: on **Log** the log lines, on
+  **Network** every request as text (`callsToText()`: heading, then request and response as `rawText`). Network is
+  saved as requests because a web TV's feed has no curl lines in the log. Tokens (Cookie, Authorization, session ids)
+  are masked line by line unless *Show tokens* is on, like the screen. File name `<app>_log_<time>.txt` /
+  `<app>_network_<time>.txt`; the button is off while the tab is empty and the result shows beside it.
+
 **Plugging a phone in** goes through adb states: `authorizing` / `connecting` / `offline` for a
 moment (the card shows a spinner, "Connecting"), then `unauthorized` until someone taps Allow, then
 `device`. While a phone is `unauthorized`, `PhoneApprovalComponent` pops up — the same message as
@@ -1127,6 +1257,38 @@ exits within 1.5 s is reported with its `ERROR` lines (its log goes to
 `$TMPDIR/scrcpy-<serial>.log`). Install: `brew install scrcpy`, `winget install --exact
 Genymobile.scrcpy`, `sudo apt install scrcpy` — <https://scrcpy.org/>.
 
+### Logs On Samsung And LG (Network + Console in the app)
+
+**Logs** on a Samsung or LG app row opens the same viewer Android TV uses (`LogViewerComponent`, Charles-style
+Network tab and a Log tab), in the app instead of the browser. **Inspect stays** for Elements and breakpoints. The
+routes are `/tizen/logs` and `/lg/logs`, with route data `feed: 'cdp'` and query params `host`, `port`, `name`, `match`.
+
+The feed is the DevTools protocol, not logcat (a web app writes no curl lines): `cdp-session.ts` reads the TV's
+`/json` list through the Tauri HTTP plugin (the TV sends no CORS headers), then opens the page's WebSocket from the
+webview (`csp` is `null`, as the old stress test did). `cdp.ts` (`CdpTranslator`, pure and specced) turns
+`Network.*`, `Runtime.consoleAPICalled` / `exceptionThrown` and `Log.entryAdded` into the viewer's `NetworkCall` /
+`LogLine`; `pickTarget` rewrites `localhost` in the WebSocket address to the TV's.
+
+- **Samsung:** Logs does the debug launch itself (`sdb.debug`, once: it restarts the app) and uses the port it returns.
+- **LG:** Logs launches the app, then attaches to port 9998. webOS lists the app id in the target's `description`
+  (`tv.freetv.portal.preprod`), not in the page URL, so `match` is the app id and `pickTarget` reads `description`.
+- **Capture starts at attach**; CDP does not replay earlier requests. Bodies of media (video, audio, image, font) are
+  not read, a body over 2 MB is cut, and a body the TV has already dropped is left empty. WebSockets, SSE and
+  worker or iframe requests are not captured. Levels map console to I / D / W / E, so the Log filter's V has nothing.
+- **Console** (`cdp.ts`): `console.*` goes through the browser's own format (`%s %d %i %f %o %O %j`, `%c` dropped),
+  `console.error` / `trace` / `assert` carry their stack as the rows after them, `console.group` indents what is
+  inside, an uncaught error is one row a line (its own stack), and a thrown string is shown as `Uncaught "…"`.
+  Objects are one line from their preview (no expanding); there is no input line. Messages the page wrote before
+  attaching arrive too (`Runtime.enable` replays them, seen on the LG, not tested on its own).
+- **Search box, every tab and platform** (`console-filter.ts`, specced): a word after `-` hides the lines or
+  requests holding it (`player -[events] -npaw`); plain words are matched as typed. The Log tab has **Collapse
+  repeats**: runs of the same message, numbers aside, fold into one row with `×N` (the LG's `[events] time …` every
+  350 ms goes from 1000 rows to 1). A web TV's level list starts at D (the console has no Verbose).
+- **Checked on 2026-12-17** against an LG at `192.168.50.52` (FreeTV preprod): Network list with headers, Log with
+  console lines, `-word` and Collapse repeats on the live stream, in the browser pane with a mocked Tauri layer.
+  **Not seen live:** stack rows and groups (that page logged no `console.error` in the minutes watched; specs only),
+  the button in the real Tauri window, and Samsung on a TV.
+
 ### LG WebOS (Luna API)
 - **Connection:** SSH port 22 / 9922, Ed25519 key auth
 - **App format:** IPK
@@ -1141,6 +1303,16 @@ gone, with `RemoteShellService`, `RemoteLogService`, the `remote-shell` and `lg-
 (`AppsRepoService`, channel / details dialogs) and the xterm packages. The Homebrew Channel *install
 path* stays (`installByPath`, `getHbChannelConfig`, `hbchannel-remove`). Get any of it back from git
 history.
+
+#### Inspect Opens The App First
+
+`AppsComponent.inspectApp(id)` (the row's **Inspect**) opens the TV's own inspector at `http://<tv>:9998`,
+which lists only apps that are *running*. So a closed app used to show nothing there. Now Inspect asks
+`AppManagerService.isRunning()` (`luna://com.webos.applicationManager/running`; `null` when the TV does
+not answer), launches the app unless it is known to be running, then polls up to 10 s for it to appear
+before opening the inspector. The button shows **Opening** meanwhile. Launching an already open app only
+brings it forward, so an unknown answer counts as closed. **Not yet tried on a real LG TV** — the `running`
+method and its `running: [{id}]` answer are from the webOS API, not observed here.
 
 #### Environment Icons After Install
 `AppManagerService.applyEnvironmentIcons()` runs as the last install step and overwrites the

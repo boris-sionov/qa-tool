@@ -2,6 +2,7 @@ import {NgModule} from '@angular/core';
 import {AppConfig} from '../environments/environment';
 import {RouterModule, Routes} from '@angular/router';
 import {LgComponent} from './lg/lg.component';
+import {LogViewerComponent} from './shared/components/log-viewer/log-viewer.component';
 import {IS_MAC} from './shared/platforms';
 
 const routes: Routes = [
@@ -14,6 +15,7 @@ const routes: Routes = [
         component: LgComponent,
         children: [
             {path: 'apps', loadChildren: () => import('./apps').then(m => m.AppsModule)},
+            {path: 'logs', component: LogViewerComponent, data: {feed: 'cdp'}},
             {path: 'info', loadChildren: () => import('./info').then(m => m.InfoModule)},
             {path: 'devices', loadComponent: () => import('./devices/devices.component').then(m => m.DevicesComponent)},
             {path: '', redirectTo: 'apps', pathMatch: 'full'},

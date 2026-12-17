@@ -31,13 +31,13 @@
 
   <div class="dialog-footer">
     @if (alternative) {
-      <button type="button" class="dialog-btn alternative me-auto" (click)="alternativeClicked()"
+      <button type="button" class="dialog-btn alternative me-auto" [ngClass]="alternativeStyle && alternativeStyle !== 'secondary' ? 'alternative-' + alternativeStyle : ''" (click)="alternativeClicked()"
               [autofocus]="autofocus === 'alternative'" [disabled]="alternativeDisabled">
         {{ alternative }}
       </button>
     }
     @if (negative) {
-      <button type="button" class="dialog-btn negative" (click)="negativeClicked()"
+      <button type="button" class="dialog-btn negative" [ngClass]="negativeStyle && negativeStyle !== 'secondary' ? 'negative-' + negativeStyle : ''" (click)="negativeClicked()"
               [autofocus]="autofocus === 'negative'" [disabled]="negativeDisabled">
         {{ negative }}
       </button>

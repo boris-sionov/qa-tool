@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, plugin::{Builder, TauriPlugin}, Runtime};
+use tauri::{AppHandle, Manager, plugin::{Builder, TauriPlugin}, Runtime};
 use super::no_window::NoWindow;
 
 use base64::Engine as _;
@@ -1013,6 +1013,8 @@ pub(crate) async fn tizen_install(serial: String, file_path: String) -> Result<S
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "app.wgt".to_string());
+    // The shell on the TV gets this path unquoted, so a name like `x (1).wgt` has to be made safe first.
+    let file_name = tv_safe_file_name(&file_name);
 
     // All packages land in the same temp dir so widget.license is a sibling
     let remote_dir  = "/opt/usr/apps/tmp";
@@ -1087,12 +1089,19 @@ pub(crate) async fn tizen_uninstall(
     for command in commands {
         let cmd_str = command.join(" ");
         let serial2 = serial.clone();
-        let task = tokio::task::spawn_blocking(move || tizen_run_shell(&serial2, &cmd_str));
+        let run_cmd = cmd_str.clone();
+        let task = tokio::task::spawn_blocking(move || tizen_run_shell(&serial2, &run_cmd));
         match tokio::time::timeout(Duration::from_secs(20), task).await {
+            // The TV answers a refused uninstall as ordinary shell output ("… uninstall
+            // failed[…]"), not as a shell error, so the text has to be read — otherwise a refusal
+            // counts as success and the app is still there afterwards.
+            Ok(Ok(Ok(out))) if out.to_lowercase().contains("fail") => {
+                errors.push(format!("{cmd_str}: {}", out.trim()));
+            }
             Ok(Ok(Ok(out))) => return Ok(out),
-            Ok(Ok(Err(e))) => errors.push(e.to_string()),
+            Ok(Ok(Err(e))) => errors.push(format!("{cmd_str}: {e}")),
             Ok(Err(e)) => errors.push(format!("task failed: {e}")),
-            Err(_) => errors.push("timed out".to_owned()),
+            Err(_) => errors.push(format!("{cmd_str}: timed out")),
         }
     }
 
@@ -1108,8 +1117,109 @@ pub(crate) async fn tizen_launch(serial: String, app_id: String) -> Result<Strin
         .or_else(|_| tizen_run_shell(&serial, &format!("0 was_execute {app_id}")))
 }
 
+// ── Debug ports we already opened ────────────────────────────────────────────
+
+/// DevTools ports of apps we launched with `0 debug`, keyed by TV address and app id.
+///
+/// A Tizen app has a DevTools port only when it was *launched* in debug mode, and the TV does not
+/// repeat it: `0 debug <id>` on an app that is already running answers nothing at all, and a normally
+/// launched app has none (checked on a real TV, 2026-12-17: no DevTools target appears, and a second
+/// `0 debug` / `0 was_debug` prints nothing). So the port from our own debug launch is the only
+/// chance to attach without restarting the app — we keep it and ask the port itself whether the
+/// app is still there before using it.
+static DEBUG_PORTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u16>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Where the map is kept between runs of QA Tool (set once, by the first `tizen_debug`). The TV keeps
+/// an app in debug mode whether or not QA Tool is open, so the port is worth remembering across
+/// restarts; the probe in `debug_port_alive` decides whether it is still good.
+static DEBUG_PORTS_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn read_debug_ports(path: &std::path::Path) -> std::collections::HashMap<String, u16> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_debug_ports(path: &std::path::Path, ports: &std::collections::HashMap<String, u16>) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string(ports) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Points the map at its file and loads what an earlier run left there. Later calls do nothing.
+fn init_debug_ports(path: std::path::PathBuf) {
+    if DEBUG_PORTS_FILE.set(path.clone()).is_ok() {
+        if let Ok(mut ports) = DEBUG_PORTS.lock() {
+            for (key, port) in read_debug_ports(&path) {
+                ports.entry(key).or_insert(port);
+            }
+        }
+    }
+}
+
+fn save_debug_ports(ports: &std::collections::HashMap<String, u16>) {
+    if let Some(path) = DEBUG_PORTS_FILE.get() {
+        write_debug_ports(path, ports);
+    }
+}
+
+fn debug_key(serial: &str, app_id: &str) -> String {
+    format!("{}|{app_id}", sdb_serial(serial))
+}
+
+fn remembered_debug_port(serial: &str, app_id: &str) -> Option<u16> {
+    DEBUG_PORTS.lock().ok()?.get(&debug_key(serial, app_id)).copied()
+}
+
+fn forget_debug_port(serial: &str, app_id: &str) {
+    if let Ok(mut ports) = DEBUG_PORTS.lock() {
+        if ports.remove(&debug_key(serial, app_id)).is_some() {
+            save_debug_ports(&ports);
+        }
+    }
+}
+
+/// Keeps `port` for this app. The port number of an app that has died can be handed to the next app
+/// debugged on that TV, so any other app of the same TV still holding it is dropped.
+fn remember_debug_port(serial: &str, app_id: &str, port: u16) {
+    let key = debug_key(serial, app_id);
+    let tv_prefix = format!("{}|", sdb_serial(serial));
+    if let Ok(mut ports) = DEBUG_PORTS.lock() {
+        ports.retain(|k, p| *p != port || !k.starts_with(&tv_prefix));
+        ports.insert(key, port);
+        save_debug_ports(&ports);
+    }
+}
+
+/// Does a DevTools `/json` answer list at least one page we can attach to?
+fn has_debug_target(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .map(|targets| targets.iter().any(|t| t.get("webSocketDebuggerUrl").and_then(|u| u.as_str()).is_some()))
+        .unwrap_or(false)
+}
+
+/// Is a DevTools page still served on `host:port`? A closed port, a timeout or anything that is not
+/// a target list counts as gone — the caller then launches the app in debug mode as before.
+async fn debug_port_alive(host: &str, port: u16) -> bool {
+    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(2)).no_proxy().build() else {
+        return false;
+    };
+    match client.get(format!("http://{host}:{port}/json")).send().await {
+        Ok(resp) if resp.status().is_success() => resp.text().await.map(|b| has_debug_target(&b)).unwrap_or(false),
+        _ => false,
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn tizen_kill(serial: String, app_id: String) -> Result<String, Error> {
+    forget_debug_port(&serial, &app_id);
     for cmd in [
         format!("0 was_kill {app_id}"),
         format!("0 execute 0 kill {app_id}"),
@@ -1124,11 +1234,31 @@ pub(crate) async fn tizen_kill(serial: String, app_id: String) -> Result<String,
 }
 
 #[tauri::command]
-pub(crate) async fn tizen_debug(
+pub(crate) async fn tizen_debug<R: Runtime>(
+    app: AppHandle<R>,
     serial: String,
     app_id: String,
     #[allow(non_snake_case)] runtimeId: Option<String>,
 ) -> Result<u16, Error> {
+    if let Ok(dir) = app.path().app_cache_dir() {
+        init_debug_ports(dir.join("tizen-debug-ports.json"));
+    }
+    debug_launch(serial, app_id, runtimeId).await
+}
+
+/// The body of `tizen_debug`: reuse a live debug port, else relaunch the app in debug mode.
+async fn debug_launch(serial: String, app_id: String, #[allow(non_snake_case)] runtimeId: Option<String>) -> Result<u16, Error> {
+    // Already running in debug mode (an earlier Inspect or Logs): attach to its port, no restart.
+    if let Some(port) = remembered_debug_port(&serial, &app_id) {
+        let host = sdb_serial(&serial);
+        let host = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h);
+        if debug_port_alive(host, port).await {
+            log::info!("[Tizen] {app_id}: debug port {port} still answers — reusing it, app not restarted");
+            return Ok(port);
+        }
+        forget_debug_port(&serial, &app_id);
+    }
+
     let launch_id = runtimeId.as_deref().unwrap_or(&app_id).to_owned();
     let _ = tizen_kill(serial.clone(), launch_id).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1240,11 +1370,12 @@ pub(crate) async fn tizen_debug(
         .and_then(|c| c.get(1))
         .and_then(|m| m.as_str().parse::<u16>().ok())
     {
+        remember_debug_port(&serial, &app_id, port);
         return Ok(port);
     }
 
     let fallback = regex::Regex::new(r"\b(\d{4,5})\b").unwrap();
-    fallback
+    let port = fallback
         .captures(&out)
         .and_then(|c| c.get(1))
         .and_then(|m| m.as_str().parse::<u16>().ok())
@@ -1253,7 +1384,9 @@ pub(crate) async fn tizen_debug(
                 "Could not parse debug port.\nRaw output:\n{out}\nAttempts:\n{}",
                 errors.join("\n")
             ))
-        })
+        })?;
+    remember_debug_port(&serial, &app_id, port);
+    Ok(port)
 }
 
 /// `0 getduid` is the one that answers on current Tizen TVs — the others are
@@ -1522,6 +1655,11 @@ fn install_on_tv(
     }
     let mut answers = Vec::new();
 
+    // The name on the TV is ours to choose, so it is made safe: the TV's shell gets the path unquoted,
+    // and a downloaded copy named `… (1).wgt` made `vd_appinstall` answer nothing at all (2026-12-13).
+    let file_name = tv_safe_file_name(file_name);
+    let file_name = file_name.as_str();
+
     // The package goes to the CLI's work folder on the TV. A retail TV refuses a push anywhere else
     // (`/opt/usr/apps/tmp`: "You cannot push files to this path", checked 2026-12-01).
     let remote_path = format!("/home/owner/share/tmp/sdk_tools/{file_name}");
@@ -1540,6 +1678,50 @@ fn install_on_tv(
     }
 
     Err(Error::new(format!("The TV did not confirm the install.\n{}", answers.join("\n"))))
+}
+
+/// A file name that is safe to put, unquoted, in a command for the TV's shell: letters, digits, `.`, `_`
+/// and `-` stay, everything else (spaces, brackets, Hebrew, quotes) becomes `_`. The extension survives.
+/// Browsers name a second download `name (1).wgt`; sent as it was, the TV's shell read the space as the
+/// end of the path and `vd_appinstall` gave no answer.
+fn tv_safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.').to_owned();
+    if cleaned.is_empty() { "package.wgt".to_owned() } else { cleaned }
+}
+
+#[cfg(test)]
+mod tv_safe_file_name_tests {
+    use super::tv_safe_file_name;
+
+    #[test]
+    fn a_second_download_loses_its_space_and_brackets() {
+        assert_eq!(
+            tv_safe_file_name("freetv-portal-samsung-tizen-uat-2026-12-09 (1).wgt"),
+            "freetv-portal-samsung-tizen-uat-2026-12-09__1_.wgt"
+        );
+    }
+
+    #[test]
+    fn a_clean_name_is_left_alone() {
+        assert_eq!(tv_safe_file_name("app-1.2.3_uat.wgt"), "app-1.2.3_uat.wgt");
+    }
+
+    #[test]
+    fn quotes_semicolons_and_hebrew_cannot_reach_the_shell() {
+        let n = tv_safe_file_name("a'b;c$(x)אבג.tpk");
+        assert!(n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')), "{n}");
+        assert!(n.ends_with(".tpk"));
+    }
+
+    #[test]
+    fn nothing_left_gets_a_default_name() {
+        assert_eq!(tv_safe_file_name("..."), "package.wgt");
+        assert_eq!(tv_safe_file_name(""), "package.wgt");
+    }
 }
 
 /// The Tizen CLI's own test: a line of the TV's answer says "install completed".
@@ -1699,6 +1881,20 @@ mod tv_install_tests {
         println!("duid: {:?}", read_duid(&tv));
         for cmd in ["0 getduid", "0 vd_appinstall", "0 appinstall", "0 vd_appinstall X.Y /opt/usr/apps/tmp/none.wgt", "0 appinstall X.Y /opt/usr/apps/tmp/none.wgt"] {
             println!("--- {cmd}\n{:?}", tizen_run_shell(&tv, cmd));
+        }
+    }
+
+    /// Lists the TV's apps; with `QA_APP=<app id>` also runs the real uninstall on it:
+    /// `QA_TV=192.168.1.145:26101 [QA_APP=mQW7KpVv5g.FreeTV] cargo test -p qa-tool live_uninstall -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_uninstall() {
+        let tv = std::env::var("QA_TV").expect("set QA_TV=<ip>:26101");
+        println!("--- vd_applist\n{:?}", tizen_run_shell(&tv, "0 vd_applist"));
+        if let Ok(app) = std::env::var("QA_APP") {
+            let result = tauri::async_runtime::block_on(tizen_uninstall(tv.clone(), app, None));
+            println!("--- tizen_uninstall\n{result:?}");
+            println!("--- vd_applist after\n{:?}", tizen_run_shell(&tv, "0 vd_applist"));
         }
     }
 
@@ -2165,6 +2361,8 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb::adb_launch,
             super::adb::adb_force_stop,
             super::adb::adb_is_foreground,
+            super::adb::adb_key_event,
+            super::adb::adb_input_text,
             super::adb::adb_uninstall,
             super::adb::adb_screenshot,
             super::adb::adb_open_remote_pairing,
@@ -2628,5 +2826,113 @@ mod acl_tests {
             Vec::<String>::new(),
             "permitted but no longer registered — stale entries in default.toml"
         );
+    }
+}
+
+#[cfg(test)]
+mod debug_port_tests {
+    use super::*;
+
+    const TARGETS: &str = r#"[ {"id":"1A8B","title":"Free TV preprod","type":"page","webSocketDebuggerUrl":"ws://192.168.50.55:34131/devtools/page/1A8B"} ]"#;
+
+    #[test]
+    fn a_target_list_with_a_page_is_alive() {
+        assert!(has_debug_target(TARGETS));
+    }
+
+    #[test]
+    fn anything_else_is_gone() {
+        assert!(!has_debug_target("[]"));
+        assert!(!has_debug_target(r#"[{"id":"x"}]"#));
+        assert!(!has_debug_target("<html>not devtools</html>"));
+        assert!(!has_debug_target(""));
+    }
+
+    #[test]
+    fn remembers_per_tv_and_app_and_forgets() {
+        remember_debug_port("10.0.0.1", "a.One", 40001);
+        assert_eq!(remembered_debug_port("10.0.0.1", "a.One"), Some(40001));
+        // the bare address and `ip:26101` are the same TV
+        assert_eq!(remembered_debug_port("10.0.0.1:26101", "a.One"), Some(40001));
+        assert_eq!(remembered_debug_port("10.0.0.2", "a.One"), None);
+        forget_debug_port("10.0.0.1:26101", "a.One");
+        assert_eq!(remembered_debug_port("10.0.0.1", "a.One"), None);
+    }
+
+    #[test]
+    fn the_map_survives_a_restart_through_its_file() {
+        let path = std::env::temp_dir().join(format!("qa-tool-debug-ports-{}.json", std::process::id()));
+        let mut ports = std::collections::HashMap::new();
+        ports.insert("10.0.0.5:26101|a.One".to_owned(), 40010u16);
+        write_debug_ports(&path, &ports);
+        assert_eq!(read_debug_ports(&path), ports);
+        // a missing or damaged file is an empty map, never an error
+        std::fs::write(&path, "not json").unwrap();
+        assert!(read_debug_ports(&path).is_empty());
+        let _ = std::fs::remove_file(&path);
+        assert!(read_debug_ports(&path).is_empty());
+    }
+
+    #[test]
+    fn a_reused_port_number_drops_the_app_that_held_it() {
+        remember_debug_port("10.0.0.3", "a.Old", 40002);
+        remember_debug_port("10.0.0.3", "a.New", 40002);
+        assert_eq!(remembered_debug_port("10.0.0.3", "a.Old"), None);
+        assert_eq!(remembered_debug_port("10.0.0.3", "a.New"), Some(40002));
+        // another TV with the same port number is unaffected
+        remember_debug_port("10.0.0.4", "a.Old", 40002);
+        assert_eq!(remembered_debug_port("10.0.0.3", "a.New"), Some(40002));
+    }
+
+    /// Against a real TV whose app was already started in debug mode:
+    /// `TIZEN_TV=192.168.50.55 TIZEN_APP=kY6012WvBv.FreeTVpreprod TIZEN_DEBUG_PORT=34131 \
+    ///  cargo test -p qa-tool live_debug_reuse -- --ignored --nocapture`
+    /// Passes when `debug_launch` hands back that port, read from the file, and the page behind it is
+    /// the same one (same target id), i.e. nothing was killed or relaunched.
+    #[tokio::test]
+    #[ignore]
+    async fn live_debug_reuse() {
+        let tv = std::env::var("TIZEN_TV").expect("TIZEN_TV");
+        let app = std::env::var("TIZEN_APP").expect("TIZEN_APP");
+        let port: u16 = std::env::var("TIZEN_DEBUG_PORT").expect("TIZEN_DEBUG_PORT").parse().unwrap();
+        let target_id = |body: String| {
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()[0]["id"].as_str().unwrap().to_owned()
+        };
+        let url = format!("http://{tv}:{port}/json");
+        let before = target_id(reqwest::get(&url).await.unwrap().text().await.unwrap());
+
+        // As after a restart of QA Tool: nothing in memory, the port only in the file a previous run left.
+        let file = std::env::temp_dir().join(format!("qa-tool-live-ports-{}.json", std::process::id()));
+        let mut saved = std::collections::HashMap::new();
+        saved.insert(debug_key(&tv, &app), port);
+        write_debug_ports(&file, &saved);
+        init_debug_ports(file.clone());
+        let started = Instant::now();
+        let got = debug_launch(tv.clone(), app.clone(), None).await.unwrap();
+        let took = started.elapsed();
+
+        let after = target_id(reqwest::get(&url).await.unwrap().text().await.unwrap());
+        println!("port {got}, took {took:?}, page {before} -> {after}");
+        assert_eq!(got, port);
+        assert_eq!(before, after, "the page was replaced: the app restarted");
+        assert!(took < Duration::from_secs(2), "a restart takes longer than a probe");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[tokio::test]
+    async fn probe_follows_what_the_port_answers() {
+        use httptest::{matchers::request, responders::status_code, Expectation, Server};
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/json"))
+                .respond_with(status_code(200).body(TARGETS)),
+        );
+        let addr = server.addr();
+        // httptest may bind IPv6 loopback; a URL needs it in brackets
+        let host = if addr.is_ipv6() { format!("[{}]", addr.ip()) } else { addr.ip().to_string() };
+        assert!(debug_port_alive(&host, addr.port()).await);
+        drop(server);
+        // nothing listens there any more
+        assert!(!debug_port_alive(&host, addr.port()).await);
     }
 }

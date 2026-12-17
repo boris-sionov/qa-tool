@@ -26,12 +26,14 @@ describe('AtvDevicesComponent', () => {
         expect(el.textContent).toContain('Xcode is required');
     });
 
-    it('lists the paired Apple TVs with model and tvOS, and no Scan or row actions', () => {
+    it('lists the paired Apple TVs with model and tvOS, no Scan, and only Check connection on a row', () => {
         const el = render([gen4], null);
         expect(el.textContent).toContain('1 paired with this Mac');
         expect(el.textContent).toContain('gen4');
         expect(el.textContent).toContain('Apple TV 4K (4th generation) · tvOS 27.3');
         expect(el.querySelector('.scan-btn')).toBeNull();
-        expect(el.querySelectorAll('.row-btn').length).toBe(0);
+        // Edit, Disconnect and Delete are Xcode's business; the one thing a row can do is ask the TV.
+        const buttons = Array.from(el.querySelectorAll('.row-btn')).map(b => b.getAttribute('title'));
+        expect(buttons).toEqual(['Check the connection']);
     });
 });

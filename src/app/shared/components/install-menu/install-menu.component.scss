@@ -1,5 +1,10 @@
 :host { display: inline-block; }
 
+// `fill`: the button takes the whole grid cell it sits in.
+:host(.fill) { display: block; }
+:host(.fill) .d-inline-block { display: block !important; }
+:host(.fill) .btn { width: 100%; height: 40px; }
+
 .dropdown-toggle::after { margin-left: 4px; }
 
 .install-menu {

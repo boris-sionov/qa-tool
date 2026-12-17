@@ -1,6 +1,7 @@
 import {AppConfig} from '../../environments/environment';
 import {Component, Inject, OnDestroy, OnInit, Optional} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
+import {Router} from '@angular/router';
 import {firstValueFrom, noop, Observable, Subscription} from 'rxjs';
 import {Device, PackageInfo, RawPackageInfo} from '../types';
 import {AppManagerService, DeviceManagerService} from '../core/services';
@@ -45,6 +46,7 @@ export class AppsComponent implements OnInit, OnDestroy {
         private modalService: NgbModal,
         private appManager: AppManagerService,
         @Optional() @Inject(LgComponent) private lg: LgComponent | null,
+        private router: Router,
     ) {
     }
 
@@ -152,11 +154,12 @@ export class AppsComponent implements OnInit, OnDestroy {
     /** App id being launched: its Launch button shows a spinner while the TV accepts the command. */
     launching: string | null = null;
 
-    async launchApp(id: string): Promise<void> {
-        if (!this.device || this.launching) return;
+    async launchApp(id: string): Promise<boolean> {
+        if (!this.device || this.launching) return false;
         this.launching = id;
         try {
             await this.appManager.launch(this.device, id);
+            return true;
         } catch (e) {
             MessageDialogComponent.open(this.modalService, {
                 title: 'Failed to launch app',
@@ -164,6 +167,7 @@ export class AppsComponent implements OnInit, OnDestroy {
                 error: e as Error,
                 positive: 'Close',
             });
+            return false;
         } finally {
             this.launching = null;
         }
@@ -174,9 +178,47 @@ export class AppsComponent implements OnInit, OnDestroy {
         this.appManager.close(this.device, id).then(noop);
     }
 
-    inspectApp(): void {
-        if (!this.device) return;
-        openUrl(`http://${this.device.host}:9998`).then(noop);
+    /**
+     * Logs: launches the app, then the in-app viewer attaches to the TV's inspector (port 9998, the one
+     * Inspect opens in the browser) and shows that page's requests and console.
+     */
+    async openLogs(id: string, title: string): Promise<void> {
+        const host = this.device?.host;
+        if (!host || !await this.launchApp(id)) return;
+        await this.router.navigate(['/lg/logs'], {queryParams: {host, port: 9998, name: title, match: id}});
+    }
+
+    /** App id being opened for Inspect: its button shows a spinner until DevTools is up. */
+    inspecting: string | null = null;
+
+    /**
+     * The TV's inspector (:9998) lists only apps that are running, so an app that is closed is
+     * launched first and given a few seconds to start before the inspector opens.
+     */
+    async inspectApp(id: string): Promise<void> {
+        const device = this.device;
+        if (!device || this.inspecting) return;
+        this.inspecting = id;
+        try {
+            // Unknown (null) counts as closed: launching an app that is already open only brings it forward.
+            if (await this.appManager.isRunning(device, id) !== true) {
+                await this.appManager.launch(device, id);
+                for (let i = 0; i < 10; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    if (await this.appManager.isRunning(device, id) !== false) break;
+                }
+            }
+            await openUrl(`http://${device.host}:9998`);
+        } catch (e) {
+            MessageDialogComponent.open(this.modalService, {
+                title: 'Failed to inspect app',
+                message: (e as Error).message,
+                error: e as Error,
+                positive: 'Close',
+            });
+        } finally {
+            this.inspecting = null;
+        }
     }
 
     async removePackage(pkg: RawPackageInfo): Promise<boolean> {

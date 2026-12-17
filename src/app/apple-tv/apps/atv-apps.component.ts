@@ -14,6 +14,7 @@ import {CollectLogsComponent, LogScope} from '../../shared/components/collect-lo
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {ProgressDialogComponent} from '../../shared/components/progress-dialog/progress-dialog.component';
 import {extractMessage} from '../../core/utils/error.utils';
+import {ConnectionCheckService} from '../../core/services/connection-check.service';
 
 /**
  * The apps on the open Apple TV, with Launch / Kill / Remove, and a toolbar to take a screenshot,
@@ -40,7 +41,11 @@ export class AtvAppsComponent implements OnInit, OnDestroy {
     private loadedFor: string | null = null;
     private sub?: Subscription;
 
-    constructor(public state: AppleTvStateService, private atv: AppleTvService, private modalService: NgbModal) {}
+    constructor(public state: AppleTvStateService, private atv: AppleTvService, private modalService: NgbModal,
+                private checks: ConnectionCheckService) {}
+
+    /** The error card's **Check connection**. */
+    readonly checkConnection = () => this.checks.appleTv(this.selected!);
 
     ngOnInit(): void {
         this.sub = this.state.changed$.subscribe(() => this.follow());

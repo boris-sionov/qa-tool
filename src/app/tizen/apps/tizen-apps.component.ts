@@ -2,6 +2,7 @@ import {matches} from '../../shared/components/list-filter/list-filter.component
 import {AppConfig} from '../../../environments/environment';
 import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
+import {Router} from '@angular/router';
 import {Subscription} from 'rxjs';
 import {open as openUrl} from '@tauri-apps/plugin-shell';
 import {ConnectionCheckService} from '../../core/services/connection-check.service';
@@ -50,6 +51,8 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
     loadingApps = false;
     installing = false;
     inspecting: string | null = null;
+    /** App id whose Logs is starting: the debug launch takes a few seconds. */
+    openingLogs: string | null = null;
     killing: string | null = null;
     certBannerDismissed = false;
     /** Why the environment badge was skipped, for the install result. */
@@ -64,7 +67,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
     }
 
     constructor(private sdb: SdbService, public state: TizenStateService, private modalService: NgbModal,
-                private checks: ConnectionCheckService) {}
+                private checks: ConnectionCheckService, private router: Router) {}
 
     /** The error card's **Check connection**. */
     readonly checkConnection = () => this.checks.tizen(this.selected!);
@@ -336,7 +339,11 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
             // bare '-11' / '-12', which also turn up in paths and version strings.
             const friendly =
                 /\[\s*\d+\s*,\s*-11\s*]/.test(msg)
-                    ? 'Author certificate mismatch — uninstall the app from the TV first, then try again.'
+                    ? 'This app is already installed on the TV, signed with a different author certificate '
+                      + '(for example the Samsung Store version, or a build signed by someone else). '
+                      + 'A TV only updates an app signed by the same author, so it has to be removed first.\n\n'
+                      + 'Click Remove on the app in the list. If the TV refuses, delete it on the TV: '
+                      + 'Apps → Settings (gear icon) → select the app → Delete. Then install again.'
                     : /\[\s*\d+\s*,\s*-12\s*]/.test(msg)
                         ? 'The TV rejected the package signature. Its DUID is most likely missing from '
                           + 'the Samsung distributor certificate that signed the build — add this TV in '
@@ -410,17 +417,27 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
         });
         if (!await confirm.result.catch(() => false)) return;
 
+        const refused = (details: string) => MessageDialogComponent.open(this.modalService, {
+            title: `Couldn't remove ${app.name}`,
+            message: 'The TV did not allow the app to be removed from here — some TV models or firmware '
+                + 'only let the TV itself uninstall certain apps.\n\n'
+                + 'Delete it on the TV instead: Apps → Settings (gear icon) → select the app → Delete.',
+            error: Object.assign(new Error('The TV refused the uninstall'), {details}),
+            positive: 'Close',
+        });
+
         try {
             await this.sdb.uninstall(this.serial, app.tizenId || app.id, app.runtimeId);
-            this.state.invalidateApps(this.serial);
-            await this.loadApps();
         } catch (e) {
-            MessageDialogComponent.open(this.modalService, {
-                title: 'Failed to uninstall app',
-                message: (e as Error).message,
-                error: e as Error,
-                positive: 'Close',
-            });
+            refused((e as Error).message);
+            return;
+        }
+        this.state.invalidateApps(this.serial);
+        await this.loadApps();
+        // The TV can answer without an error and still keep the app; trust the list, not the answer.
+        const ids = [app.id, app.tizenId, app.runtimeId].filter(Boolean);
+        if (this.apps?.some(a => ids.includes(a.id) || ids.includes(a.tizenId))) {
+            refused('The app is still in the TV\'s app list after the uninstall command.');
         }
     }
 
@@ -433,18 +450,39 @@ async inspectApp(app: SdbAppInfo): Promise<void> {
             const port = await this.sdb.debug(this.serial, debugId);
             await openUrl(`http://${this.selected.ip}:${port}`);
         } catch (e) {
-            const raw = (e as Error).message ?? '';
-            const cannotInspect = /closed|not allowed|permission|denied|unsupported/i.test(raw);
-            MessageDialogComponent.open(this.modalService, {
-                title: 'Inspect failed',
-                message: cannotInspect
-                    ? `This app cannot be inspected.\n\nOnly sideloaded development builds support remote inspection.`
-                    : raw,
-                positive: 'Close',
-            });
+            this.inspectFailed(e);
         } finally {
             this.inspecting = null;
         }
+    }
+
+    /**
+     * Logs: the same debug launch as Inspect (it restarts the app, so it is done once, here), then the
+     * in-app viewer attaches to that port and shows the app's requests and console.
+     */
+    async openLogs(app: SdbAppInfo): Promise<void> {
+        if (!this.serial || !this.selected) return;
+        this.openingLogs = app.id;
+        try {
+            const port = await this.sdb.debug(this.serial, app.tizenId || app.id);
+            await this.router.navigate(['/tizen/logs'], {queryParams: {host: this.selected.ip, port, name: app.name}});
+        } catch (e) {
+            this.inspectFailed(e);
+        } finally {
+            this.openingLogs = null;
+        }
+    }
+
+    private inspectFailed(e: unknown): void {
+        const raw = (e as Error).message ?? '';
+        const cannotInspect = /closed|not allowed|permission|denied|unsupported/i.test(raw);
+        MessageDialogComponent.open(this.modalService, {
+            title: 'Inspect failed',
+            message: cannotInspect
+                ? `This app cannot be inspected.\n\nOnly sideloaded development builds support remote inspection.`
+                : raw,
+            positive: 'Close',
+        });
     }
 }
 

@@ -48,9 +48,14 @@
             <div class="app-actions">
               @if (isDeveloperApp(pkg)) {
                 <button class="app-action secondary" type="button" aria-label="Inspect"
-                        (click)="parent.inspectApp()">
-                  <i class="bi bi-search"></i>
-                  <span>Inspect</span>
+                        [disabled]="!!parent.inspecting" (click)="parent.inspectApp(pkg.id)">
+                  @if (parent.inspecting === pkg.id) {
+                    <app-spinner size="sm" tone="inherit"></app-spinner>
+                    <span>Opening</span>
+                  } @else {
+                    <i class="bi bi-search"></i>
+                    <span>Inspect</span>
+                  }
                 </button>
               }
               <button class="app-action primary" type="button" aria-label="Launch"
@@ -63,6 +68,13 @@
                   <span>Launch</span>
                 }
               </button>
+              @if (isDeveloperApp(pkg)) {
+                <button class="app-action secondary" type="button" aria-label="Logs"
+                        [disabled]="!!parent.launching" (click)="parent.openLogs(pkg.id, pkg.title)">
+                  <i class="bi bi-terminal"></i>
+                  <span>Logs</span>
+                </button>
+              }
               <button class="app-action warning" type="button" aria-label="Kill"
                       (click)="parent.killApp(pkg.id)">
                 <i class="bi bi-stop-fill"></i>

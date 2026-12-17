@@ -1,4 +1,4 @@
-import {JsonNode, hexDump, toCurl, viewsFor, defaultView, rawText, highlightJson} from './viewers';
+import {JsonNode, hexDump, toCurl, viewsFor, defaultView, rawText, highlightJson, manifestUrl, callsToText, nextRow} from './viewers';
 import {NetworkCall} from './logcat';
 
 const call = (over: Partial<NetworkCall> = {}): NetworkCall => ({
@@ -7,6 +7,23 @@ const call = (over: Partial<NetworkCall> = {}): NetworkCall => ({
 });
 
 describe('viewers', () => {
+    describe('manifestUrl', () => {
+        const playlist = (body: string) => call({url: 'https://web.freetv.tv/api/products/1/videos/playlist?x=1', resBody: body});
+        it('takes the stream address from a playlist response and gives a protocol-relative one https', () => {
+            expect(manifestUrl(playlist('{"sources":{"DASH":[{"src":"//cdn.tv/livedash/a/live.livx?indexMode","tokenInPath":false}]},"stripe":{}}')))
+                .toBe('https://cdn.tv/livedash/a/live.livx?indexMode');
+            expect(manifestUrl(playlist('{"sources":{"HLS":[{"src":"https://cdn.tv/a.m3u8"}]}}'))).toBe('https://cdn.tv/a.m3u8');
+        });
+        it('still finds it when the body is cut after the sources', () => {
+            expect(manifestUrl(playlist('{"sources":{"DASH":[{"src":"//cdn.tv/a.livx"}]},"stripe":{"id":1,\n"url":"//cdn.tv/sl')))
+                .toBe('https://cdn.tv/a.livx');
+        });
+        it('is null for any other response', () => {
+            expect(manifestUrl(call())).toBeNull();
+            expect(manifestUrl(playlist(''))).toBeNull();
+            expect(manifestUrl(playlist('{"sources":{}}'))).toBeNull();
+        });
+    });
     it('always offers the same response tabs, and body tabs on a request only when it has a body', () => {
         expect(viewsFor(call(), 'res')).toEqual(['headers', 'text', 'hex', 'javascript', 'json', 'jsontext', 'raw']);
         expect(viewsFor(call(), 'req')).toEqual(['headers', 'query', 'raw']);

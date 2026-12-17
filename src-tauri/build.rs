@@ -70,6 +70,8 @@ fn main() {
                     "adb_launch",
                     "adb_force_stop",
                     "adb_is_foreground",
+                    "adb_key_event",
+                    "adb_input_text",
                     "adb_uninstall",
                     "adb_screenshot",
                     "adb_open_remote_pairing",
