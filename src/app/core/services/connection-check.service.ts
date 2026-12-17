@@ -1,6 +1,7 @@
 import {Injectable} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {AdbService} from './adb.service';
+import {AppleTvService, AtvDevice} from '../../apple-tv/apple-tv.service';
 import {BackendError} from './backend-client';
 import {ReachabilityService} from './reachability.service';
 import {RemoteCommandService} from './remote-command.service';
@@ -44,6 +45,7 @@ export class ConnectionCheckService {
         private sdb: SdbService,
         private commands: RemoteCommandService,
         private reach: ReachabilityService,
+        private atv: AppleTvService,
     ) {}
 
     private async portAnswers(ip: string, port: number): Promise<boolean> {
@@ -90,6 +92,19 @@ export class ConnectionCheckService {
                 return notOk('The TV is reachable but refused the saved key or passphrase. Open Edit and check them.');
             }
             return notOk(`The port answers, but the TV did not run the command: ${extractMessage(e)}.`);
+        }
+    }
+
+    /**
+     * Apple TV: asks the TV for its details through Xcode's devicectl, which is also what wakes an idle TV
+     * (the paired list says "not connected" for one that has simply gone to sleep).
+     */
+    async appleTv(tv: Pick<AtvDevice, 'udid' | 'name'>): Promise<ConnectionVerdict> {
+        try {
+            await this.atv.info(tv.udid);
+            return ok(`${tv.name} answered Xcode's devicectl.`);
+        } catch (e) {
+            return notOk(`${tv.name} did not answer: ${extractMessage(e)}. Is the TV on (not asleep), on this network and still paired in Xcode?`);
         }
     }
 

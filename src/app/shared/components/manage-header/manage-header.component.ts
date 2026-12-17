@@ -30,6 +30,8 @@ export class ManageHeaderComponent {
     @Input() subtitle = '';
     @Input() menu: ManageMenuItem[] = [];
     @Input() busy: string | null = null;
+    /** Platforms with no network scan (Apple TV: pairing happens in Xcode) turn it off. */
+    @Input() scan = true;
     @Output() action = new EventEmitter<string>();
 
     open = false;

@@ -6,16 +6,24 @@
       <span class="who"><b class="name">{{ dev.name }}</b><code>{{ dev.ip }}</code></span>
       <!-- The row's own buttons must not also open the device. -->
       <span class="hover-actions" (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()">
+        @if (edit.observed) {
         <button type="button" class="row-btn" title="Edit" [disabled]="!!busy" (click)="edit.emit(dev)"><i class="bi bi-pencil-fill"></i></button>
+        }
+        @if (check.observed) {
         <button type="button" class="row-btn" title="Check the connection" [disabled]="!!busy" (click)="check.emit(dev)">
           @if (busy === 'check-one:' + dev.ip) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-activity"></i> }
         </button>
+        }
+        @if (disconnect.observed) {
         <button type="button" class="row-btn" [title]="disconnectTitle" [disabled]="!!busy" (click)="disconnect.emit(dev)">
           @if (busy === 'disconnect-one:' + dev.ip) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-plug"></i> }
         </button>
+        }
+        @if (remove.observed) {
         <button type="button" class="row-btn danger" title="Delete" [disabled]="!!busy" (click)="remove.emit(dev)">
           @if (busy === 'remove-one:' + dev.ip) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-trash"></i> }
         </button>
+        }
       </span>
       <i class="bi bi-chevron-right chev"></i>
     </div>
