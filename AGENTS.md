@@ -974,6 +974,11 @@ APKs as nginx-autoindex JSON, `PUT /<name>.apk` uploads (409 unless `?overwrite=
 the server's Tailscale address only, and adds an `@reboot` line to the user's crontab (the user
 has no sudo and no lingering, so a systemd user unit would stop at logout). The client also reads
 plain nginx/Apache/`python3 -m http.server` listings, which cannot take uploads.
+**If the dialog says "The library is not answering" while Tailscale is up:** the server is reachable
+but the process is down (`nc -zv freetv-server 8090` → refused, `nc -zv freetv-server 22` → ok).
+Re-run the install script. Until 2026-12-14 the script silently wrote an *empty* crontab on a server
+whose crontab was empty (`grep -v` exit 1 under `set -e`), so the `@reboot` line never existed and
+the library stayed down after the server's first reboot (it died ~2 Dec 2026, found 14 Dec).
 
 **Commands** (`plugins/apk_library.rs`, on `adb-manager`): `apk_library_list`,
 `apk_library_fetch` (downloads to the app cache, `apk-library/`), `apk_library_upload`,
