@@ -5,6 +5,21 @@ repository. This is the single agent-instructions file — there is no `CLAUDE.m
 
 ---
 
+# Chat Names
+
+A chat that works on a pull request is named after it: **`PR #<number> – <PR title>`**, the title
+without its `fix:` / `feat:` / `docs:` prefix — e.g. `PR #85 – Samsung Inspect no longer restarts an app
+already in debug mode`. Shorten it if it is long, but keep it recognisable.
+
+- The PR number is known only after `gh pr create`, so until then use a working title ending in
+  `(PR pending)`, and **rename the chat right after the PR is opened**, without being asked.
+- A chat that starts on an existing PR (a fix to it, a review) gets that PR's name at the start.
+- A chat with no PR (a question, an investigation) keeps a plain descriptive title.
+- If a chat ends up covering a different PR, rename it to match; do not leave a stale number.
+- The PR title and the chat name are always in English, even when the conversation itself is in Hebrew.
+
+---
+
 # QA Tool
 
 A unified **Tauri 2** (Rust backend) + **Angular 18.2** desktop application for managing apps across Samsung Tizen, Android TV, LG WebOS and VIDAA smart TVs. Requires Node 20+ and Rust 1.92+.
