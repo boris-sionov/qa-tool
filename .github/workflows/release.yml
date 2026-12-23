@@ -130,19 +130,23 @@ jobs:
       # nsis only: the .msi does not run installer-hooks.nsh (VC++ runtime, firewall rules).
       - name: Build (Windows x64)
         if: matrix.target == 'windows-x64'
-        run: npm run build -- --features=vendored-openssl --bundles nsis --target x86_64-pc-windows-msvc
+        run: npm run build -- --features=vendored-openssl${{ matrix.variant == 'minimal' && ',lite' || '' }} --bundles nsis --target x86_64-pc-windows-msvc
 
       - name: Build (Linux)
         if: startsWith(matrix.target, 'linux')
-        run: npm run build -- --features=vendored-openssl --bundles deb
+        run: npm run build -- --features=vendored-openssl${{ matrix.variant == 'minimal' && ',lite' || '' }} --bundles deb
 
       - name: Build (macOS)
         if: matrix.target == 'macos'
         run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
-          npm run build -- --features=vendored-openssl --bundles dmg --target universal-apple-darwin
+          npm run build -- --features=vendored-openssl${{ matrix.variant == 'minimal' && ',lite' || '' }} --bundles dmg --target universal-apple-darwin
         env:
           CI: true
+
+      - name: Check Lite carries nothing of FreeTV
+        if: matrix.variant == 'minimal'
+        run: node scripts/check-lite.js
 
       # Tauri names bundles by arch alone (x64, amd64, universal), so say the OS too.
       - name: Name Installers By Platform
@@ -218,7 +222,7 @@ jobs:
           | Linux, Intel / AMD | \`QA-Tool_${v}_linux-x86_64.deb\` |
           | Linux, ARM | \`QA-Tool_${v}_linux-arm64.deb\` |
 
-          \`QA-Tool-Lite_*\` is the same app with fewer features (no library or Confluence installs, no Samsung remote, no Android Phone). Most people want \`QA-Tool_*\`.
+          \`QA-Tool-Lite_*\` is the same app with fewer features (no library or Confluence installs, no Samsung remote, no Android Phone or Apple TV, no Logs buttons). Most people want \`QA-Tool_*\`.
           EOF
           } > notes.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md

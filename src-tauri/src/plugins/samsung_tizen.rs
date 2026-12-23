@@ -2377,25 +2377,41 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::adb_phone::adb_install_multiple,
             super::adb_phone::adb_install_xapk,
             super::adb_phone::brew_installed,
+            #[cfg(not(feature = "lite"))]
             super::apk_library::apk_library_list,
+            #[cfg(not(feature = "lite"))]
             super::apk_library::apk_library_fetch,
             super::apk_library::apk_manifest,
+            #[cfg(not(feature = "lite"))]
             super::apk_library::apk_library_upload,
+            #[cfg(not(feature = "lite"))]
             super::apk_library::play_store_listing,
+            #[cfg(not(feature = "lite"))]
             super::apk_library::tailscale_state,
             super::net_scan::lan_scan,
             super::net_scan::port_probe,
             super::net_scan::local_ip,
+            #[cfg(not(feature = "lite"))]
             super::confluence::confluence_token_saved,
+            #[cfg(not(feature = "lite"))]
             super::confluence::confluence_save_token,
+            #[cfg(not(feature = "lite"))]
             super::confluence::confluence_forget_token,
+            #[cfg(not(feature = "lite"))]
             super::confluence::confluence_releases,
+            #[cfg(not(feature = "lite"))]
             super::confluence::confluence_fetch,
+            #[cfg(not(feature = "lite"))]
             super::firebase::firebase_account,
+            #[cfg(not(feature = "lite"))]
             super::firebase::firebase_sign_in,
+            #[cfg(not(feature = "lite"))]
             super::firebase::firebase_sign_out,
+            #[cfg(not(feature = "lite"))]
             super::firebase::firebase_apps,
+            #[cfg(not(feature = "lite"))]
             super::firebase::firebase_releases,
+            #[cfg(not(feature = "lite"))]
             super::firebase::firebase_fetch,
         ])
         .build()
@@ -2756,7 +2772,7 @@ mod acl_tests {
                 // Handlers can be path-qualified (`super::adb::adb_connect`); the command is the
                 // last segment, which is what build.rs and the permission set name.
                 let name = name.rsplit("::").next().unwrap_or(name);
-                (!name.is_empty() && !name.starts_with("//")).then(|| name.to_owned())
+                (!name.is_empty() && !name.starts_with("//") && !name.starts_with("#[")).then(|| name.to_owned())
             })
             .collect()
     }

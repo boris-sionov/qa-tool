@@ -6,6 +6,7 @@
 //! Keychain, Windows Credential Manager) and never in a file or `localStorage`; the frontend can
 //! save, check and forget it, never read it back.
 
+use super::vidaa::urlencode as encode;
 use regex::Regex;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
@@ -206,15 +207,6 @@ fn text(html: &str) -> String {
 
 fn unescape(s: &str) -> String {
     s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
-}
-
-pub(super) fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 #[cfg(test)]

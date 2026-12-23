@@ -53,7 +53,11 @@ const PING: &str = "/__qa/ping";
 
 /// Fixed ports for the FreeTV hosts, so an installed app's URL survives a restart of the tool.
 /// Mirrored by `DEVTOOLS_PORTS` in `src/app/vidaa/vidaa-presets.ts`.
+#[cfg(not(feature = "lite"))]
 const KNOWN_PORTS: &[(&str, u16)] = &[("https://uat-web.freetv.tv", 8765), ("https://web.freetv.tv", 8766)];
+
+#[cfg(feature = "lite")]
+const KNOWN_PORTS: &[(&str, u16)] = &[];
 
 fn port_for(origin: &str) -> u16 {
     if let Some((_, port)) = KNOWN_PORTS.iter().find(|(o, _)| *o == origin) {
@@ -568,6 +572,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "lite"))]
     fn freetv_hosts_have_fixed_ports() {
         assert_eq!(port_for("https://uat-web.freetv.tv"), 8765);
         assert_eq!(port_for("https://web.freetv.tv"), 8766);

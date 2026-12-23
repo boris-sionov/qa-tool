@@ -8,6 +8,7 @@ import {errorMessage, VidaaApp, VidaaResolution, VidaaService, VidaaState} from 
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {appEnvironment, isPriorityApp} from '../../shared/known-apps';
 import {DEVTOOLS_PORTS, devtoolsLauncher, devtoolsUpstream, launcherTarget, presetForUrl, VIDAA_PRESETS} from '../vidaa-presets';
+import {BRAND} from '../../shared/brand';
 import {InstallSource} from '../../shared/components/install-menu/install-menu.component';
 
 @Component({
@@ -20,6 +21,8 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
     readonly minimal = AppConfig.minimal;
     readonly installSources: InstallSource[] = [{id: 'form', label: 'Install', icon: 'bi-download', hint: 'Install an app from a URL'}];
     readonly presets = VIDAA_PRESETS;
+    readonly brand = BRAND;
+    readonly devtoolsAvailable = Object.keys(DEVTOOLS_PORTS).length > 0;
     state!: VidaaState;
 
     code = '';
@@ -172,7 +175,7 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
             try {
                 const origin = new URL(url).origin;
                 if (!DEVTOOLS_PORTS[origin]) {
-                    this.fail('DevTools not available', `DevTools works for FreeTV builds on ${Object.keys(DEVTOOLS_PORTS).join(' or ')}.`);
+                    this.fail('DevTools not available', `DevTools works for ${BRAND} builds on ${Object.keys(DEVTOOLS_PORTS).join(' or ')}.`);
                     return;
                 }
                 const proxy = await this.vidaa.devtoolsStart(origin);

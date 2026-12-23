@@ -1,3 +1,4 @@
+import {PRIORITY_APP_PATTERN} from './brand';
 /**
  * Sorting and environment helpers shared by the Tizen, LG and Android TV app lists.
  *
@@ -6,8 +7,8 @@
  * and nothing matches on brand except the FreeTV-first sort below.
  */
 
-/** FreeTV sorts above everything else. */
-export const PRIORITY_APP_PATTERN = /freetv|free tv/i;
+/** FreeTV sorts above everything else (nothing does in Lite). */
+export {PRIORITY_APP_PATTERN};
 
 function matches(pattern: RegExp, fields: (string | null | undefined)[]): boolean {
     return fields.some(field => !!field && pattern.test(field));

@@ -1,9 +1,8 @@
 import {NgModule} from '@angular/core';
-import {AppConfig} from '../environments/environment';
 import {RouterModule, Routes} from '@angular/router';
 import {LgComponent} from './lg/lg.component';
 import {LogViewerComponent} from './shared/components/log-viewer/log-viewer.component';
-import {IS_MAC} from './shared/platforms';
+import {OPTIONAL_ROUTES} from './optional-routes';
 import {tizenSetupGuard} from './tizen/tizen-setup.guard';
 
 const routes: Routes = [
@@ -41,17 +40,8 @@ const routes: Routes = [
         path: 'vidaa',
         loadChildren: () => import('./vidaa/vidaa.module').then(m => m.VidaaModule),
     },
-    // The minimal build has no Android Phone.
-    ...(AppConfig.minimal ? [] : [{
-        path: 'android-phone',
-        loadChildren: () => import('./android-phone/android-phone.module').then(m => m.AndroidPhoneModule),
-    }]),
-    // Apple TV needs Xcode, so only a Mac has it. The minimal build leaves it out.
-    ...(IS_MAC && !AppConfig.minimal ? [{
-        path: 'apple-tv',
-        loadChildren: () => import('./apple-tv/apple-tv.module').then(m => m.AppleTvModule),
-    }] : []),
-{path: '**', redirectTo: ''},
+    ...OPTIONAL_ROUTES,
+    {path: '**', redirectTo: ''},
 ];
 
 @NgModule({
