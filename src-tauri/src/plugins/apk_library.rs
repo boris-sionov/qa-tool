@@ -2,6 +2,8 @@
 //! downgrade to — kept either in a folder on this Mac (a Google Drive folder synced by Drive for
 //! Desktop works) or on a web server that lists its files (nginx `autoindex`, `python3 -m
 //! http.server`, Apache).
+// Lite registers only `apk_manifest`, so the library half is unused there.
+#![cfg_attr(feature = "lite", allow(dead_code, unused_imports))]
 
 use std::time::UNIX_EPOCH;
 

@@ -90,3 +90,5 @@ default = ["custom-protocol", "vendored-openssl"]
 custom-protocol = ["tauri/custom-protocol"]
 vendored-openssl = ["libssh-rs-sys/vendored-openssl", "tauri-plugin-http/native-tls-vendored"]
 karma = []
+# QA Tool Lite: no Confluence, Firebase or APK library, and no FreeTV app names.
+lite = []

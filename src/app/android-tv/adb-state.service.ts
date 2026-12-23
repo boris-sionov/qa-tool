@@ -4,6 +4,7 @@ import {AdbPackageInfo, AdbService} from '../core/services/adb.service';
 import {extractMessage} from '../core/utils/error.utils';
 import {DeviceStatus} from '../shared/components/device-list/device-list.component';
 import {ReachabilityService} from '../core/services/reachability.service';
+import {DEFAULT_APK_LIBRARY, STORAGE_PREFIX} from '../shared/brand';
 
 export interface SavedDevice {
     name: string;
@@ -26,14 +27,12 @@ export type AdbConnection =
     | {device: SavedDevice, status: 'checking' | 'connected' | 'unauthorized'}
     | {device: SavedDevice, status: 'failed', error: string};
 
-const STORAGE_KEY = 'freetv-android-tv-devices';
+const STORAGE_KEY = `${STORAGE_PREFIX}-devices`;
 /** Written by older versions, which reopened on the last pick; now only cleaned up. */
-const SELECTED_STORAGE_KEY = 'freetv-android-tv-selected-device';
+const SELECTED_STORAGE_KEY = `${STORAGE_PREFIX}-selected-device`;
 /** A TV adb holds over the network (`192.168.1.20:5555`); USB phones and mDNS names do not match. */
 const TCP_SERIAL = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/;
-const LIBRARY_STORAGE_KEY = 'freetv-android-tv-apk-library';
-/** The team's library on freetv-server, reached over Tailscale. */
-export const DEFAULT_APK_LIBRARY = 'http://freetv-server:8090/';
+const LIBRARY_STORAGE_KEY = `${STORAGE_PREFIX}-apk-library`;
 
 /**
  * What the dot of a saved TV says. adb holding the TV (`device`) or waiting for Allow
@@ -45,6 +44,16 @@ export function mergeStatus(live: 'device' | 'unauthorized' | null, reachable: b
     if (live === 'unauthorized') return 'unauthorized';
     return reachable ? 'connected' : 'failed';
 }
+
+/** Lite used to save under the full app's key: move saved TVs to this build's key, once. */
+export function adoptSavedDevices(key: string, storage: Storage = localStorage): void {
+    if (storage.getItem(key) !== null) return;
+    const old = Object.keys(storage).find(k => k !== key && k.endsWith('android-tv-devices'));
+    if (!old) return;
+    storage.setItem(key, storage.getItem(old)!);
+    storage.removeItem(old);
+}
+adoptSavedDevices(STORAGE_KEY);
 
 @Injectable({providedIn: 'root'})
 export class AdbStateService {

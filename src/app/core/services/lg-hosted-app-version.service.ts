@@ -4,6 +4,8 @@ import {Command} from '@tauri-apps/plugin-shell';
 import {Device, PackageInfo} from '../../types';
 import {RemoteCommandService} from './remote-command.service';
 import {RemoteFileService} from './remote-file.service';
+import {lgHostedIndexCandidates} from '../../shared/brand';
+import {isPriorityApp} from '../../shared/known-apps';
 
 /** Printed by the TV when its grep cannot do the extraction, so the caller reads the file instead. */
 const GREP_UNSUPPORTED = '@@stvqa-nogrep@@';
@@ -38,7 +40,7 @@ export class LgHostedAppVersionService {
     }
 
     private async resolveVersion(device: Device, pkg: PackageInfo): Promise<string | null> {
-        if (!this.mayBeHostedFreeTvApp(pkg)) return null;
+        if (!isPriorityApp(pkg.id, pkg.title, pkg.vendor)) return null;
 
         const localIndex = await this.fileService.read(device, `${pkg.folderPath}/index.html`, undefined, 'utf-8')
             .catch(() => '');
@@ -47,7 +49,7 @@ export class LgHostedAppVersionService {
         if (localVersion) return localVersion;
 
         const localCandidates = await this.findHostedIndexUrls(localIndex);
-        const fallbackCandidates = this.directHostedIndexCandidates(pkg);
+        const fallbackCandidates = lgHostedIndexCandidates(pkg);
         const candidates = [...localCandidates, ...fallbackCandidates];
 
         for (const hostedIndexUrl of this.unique(candidates)) {
@@ -98,33 +100,6 @@ export class LgHostedAppVersionService {
 
         const bundle = await this.fileService.read(device, filePath, undefined, 'utf-8').catch(() => '');
         return bundle ? this.extractAppVersion(bundle) : null;
-    }
-
-    private mayBeHostedFreeTvApp(pkg: PackageInfo): boolean {
-        const haystack = `${pkg.id} ${pkg.title} ${pkg.vendor}`.toLowerCase();
-        return haystack.includes('freetv') || haystack.includes('free tv');
-    }
-
-    private directHostedIndexCandidates(pkg: PackageInfo): string[] {
-        const haystack = `${pkg.id} ${pkg.title}`.toLowerCase();
-        if (haystack.includes('preprodtest') || pkg.id === 'tv.freetv.portal.preprodtest') {
-            return ['https://uat-web.freetv.tv/apps/smarttv/preprodtest/lg/uhd/index.html'];
-        }
-        if (haystack.includes('preprod') || pkg.id === 'tv.freetv.portal.preprod') {
-            return ['https://uat-web.freetv.tv/apps/smarttv/preprod/lg/uhd/index.html'];
-        }
-        if (
-            haystack.includes('uat') ||
-            haystack.includes('prod-for-uat') ||
-            haystack.includes('prod.on.uat') ||
-            haystack.includes('prod on uat')
-        ) {
-            return ['https://uat-web.freetv.tv/apps/smarttv/prod-for-uat/lg/uhd/index.html'];
-        }
-        return [
-            'https://uat-web.freetv.tv/apps/smarttv/preprod/lg/uhd/index.html',
-            'https://uat-web.freetv.tv/apps/smarttv/prod-for-uat/lg/uhd/index.html',
-        ];
     }
 
     private async findHostedIndexUrls(localIndex: string): Promise<string[]> {

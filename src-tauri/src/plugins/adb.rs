@@ -28,7 +28,9 @@ pub struct AdbPackageInfo {
 
 fn app_name(package_id: &str) -> Option<&'static str> {
     match package_id {
+        #[cfg(not(feature = "lite"))]
         "tv.freetv.androidtv" => Some("FreeTV"),
+        #[cfg(not(feature = "lite"))]
         "tv.freetv.androidtv.uat" | "tv.freetv.portal.preprod" => Some("FreeTV UAT"),
         "il.co.stingtv.atv" | "com.stingtv.androidtv" => Some("StingTV"),
         "il.co.stingtv.staging" | "com.stingtv.androidtv.staging" => Some("StingTV Staging"),
@@ -88,7 +90,9 @@ fn derived_name(package_id: &str) -> String {
 
 fn sort_key(name: &str) -> u32 {
     let brands = [
-        "FreeTV", "Yes", "Sting", "Partner", "Cellcom", "Hot", "NextTV", "Disney+", "HBO",
+        #[cfg(not(feature = "lite"))]
+        "FreeTV",
+        "Yes", "Sting", "Partner", "Cellcom", "Hot", "NextTV", "Disney+", "HBO",
         "Netflix", "Amazon", "Apple TV+",
     ];
     let name_lower = name.to_lowercase();

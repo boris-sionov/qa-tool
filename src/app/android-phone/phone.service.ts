@@ -3,6 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {downloadDir, join} from '@tauri-apps/api/path';
 import {open as showOpenDialog, save as showSaveDialog} from '@tauri-apps/plugin-dialog';
 import {AdbPackageInfo} from '../core/services/adb.service';
+import {PHONE_APPS} from '../shared/brand';
 
 /** A phone plugged in over USB, as `adb devices -l` lists it. */
 export interface UsbPhone {
@@ -19,15 +20,7 @@ export interface PhoneApp {
     icon: string;
 }
 
-/**
- * Display names and icons of the apps QA tests. The list itself is every app the user installed;
- * these only give FreeTV (`tv.freetv.mobile.android` plus an environment suffix such as `.uat`) and
- * Mizrahi Tefahot's account app a proper name and icon.
- */
-export const PHONE_APPS: PhoneApp[] = [
-    {pattern: 'tv.freetv.mobile.android*', name: 'FreeTV', icon: 'bi-tv'},
-    {pattern: 'com.MizrahiTefahot.nh', name: 'Mizrahi Tefahot — Account', icon: 'bi-bank'},
-];
+export {PHONE_APPS};
 
 function appFor(id: string): PhoneApp | undefined {
     return PHONE_APPS.find(a => a.pattern.endsWith('*') ? id.startsWith(a.pattern.slice(0, -1)) : id === a.pattern);

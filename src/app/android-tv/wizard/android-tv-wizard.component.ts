@@ -3,6 +3,7 @@ import {NgbActiveModal} from '@ng-bootstrap/ng-bootstrap';
 import {AdbService} from '../../core/services/adb.service';
 import {AdbStateService, deviceSerial, SavedDevice} from '../adb-state.service';
 import {extractMessage} from '../../core/utils/error.utils';
+import {STORAGE_PREFIX} from '../../shared/brand';
 
 const DEFAULT_PORT = 5555;
 
@@ -53,14 +54,14 @@ export class AndroidTvWizardComponent implements AfterViewInit {
     }
 
     private shouldSkipGuide(): boolean {
-        return localStorage.getItem('freetv-atv-skip-setup-guide') === 'true';
+        return localStorage.getItem(`${STORAGE_PREFIX}-skip-setup-guide`) === 'true';
     }
 
     onDontShowAgainChange(): void {
         if (this.skipSetupGuide) {
-            localStorage.setItem('freetv-atv-skip-setup-guide', 'true');
+            localStorage.setItem(`${STORAGE_PREFIX}-skip-setup-guide`, 'true');
         } else {
-            localStorage.removeItem('freetv-atv-skip-setup-guide');
+            localStorage.removeItem(`${STORAGE_PREFIX}-skip-setup-guide`);
         }
     }
 
