@@ -1,4 +1,4 @@
-import {argText, CdpEvent, CdpTranslator, consoleText, pickTarget, stackLines} from './cdp';
+import {argText, callKind, expandArgs, CdpEvent, CdpTranslator, consoleText, pickTarget, stackLines} from './cdp';
 import {NetworkCall} from './logcat';
 
 const calls = (events: CdpEvent[]) => events.filter((e): e is {call: NetworkCall} => 'call' in e).map(e => e.call);
@@ -217,5 +217,41 @@ describe('pickTarget', () => {
     it('returns null when no page can be attached to', () => {
         expect(pickTarget([], 'h', 1)).toBeNull();
         expect(pickTarget([{type: 'service_worker', webSocketDebuggerUrl: 'ws://localhost:1/s'}], 'h', 1)).toBeNull();
+    });
+});
+
+describe('callKind', () => {
+    it('groups requests for the type filter', () => {
+        expect(callKind('https://web.freetv.tv/api/products/lives', 'XHR')).toBe('api');
+        expect(callKind('https://web.freetv.tv/api/products/lives/programmes', 'Other')).toBe('api');
+        expect(callKind('https://cdn.example/live/kan11/live.livx?a=1', 'XHR')).toBe('media');
+        expect(callKind('https://vod.freetv.tv/x/Manifest.ism', 'XHR')).toBe('media');
+        expect(callKind('https://o1.ingest.us.sentry.io/api/1/envelope/', 'Fetch')).toBe('analytics');
+        expect(callKind('https://images.example/a.jpg', 'Image')).toBe('images');
+        expect(callKind('https://app.example/index.js', 'Script')).toBe('other');
+    });
+});
+
+describe('expandArgs', () => {
+    it('puts an object\'s whole JSON in place of its preview', async () => {
+        const args = [{type: 'string', value: 'profiles'}, {type: 'object', subtype: 'array', objectId: '1'}];
+        await expandArgs(args, async () => ({result: {result: {value: '[{"height":540}]'}}}));
+        expect(consoleText(args)).toBe('profiles [{"height":540}]');
+    });
+
+    it('keeps the preview when the TV does not answer', async () => {
+        const args = [{type: 'object', objectId: '1', description: 'Object'}];
+        await expandArgs(args, async () => null);
+        expect(consoleText(args)).toBe('Object');
+    });
+});
+
+describe('request size', () => {
+    it('is the bytes received, even when the body is not read', () => {
+        const tr = new CdpTranslator();
+        tr.handle('Network.requestWillBeSent', {requestId: '1', timestamp: 1, request: {url: 'https://x/a.jpg'}});
+        tr.handle('Network.responseReceived', {requestId: '1', timestamp: 2, response: {status: 200, mimeType: 'image/jpeg'}});
+        const r = tr.handle('Network.loadingFinished', {requestId: '1', timestamp: 3, encodedDataLength: 2048});
+        expect(calls(r.events)[0].bytes).toBe(2048);
     });
 });

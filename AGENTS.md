@@ -1324,13 +1324,20 @@ webview (`csp` is `null`, as the old stress test did). `cdp.ts` (`CdpTranslator`
 - **LG:** Logs launches the app, then attaches to port 9998. webOS lists the app id in the target's `description`
   (`tv.freetv.portal.preprod`), not in the page URL, so `match` is the app id and `pickTarget` reads `description`.
 - **Capture starts at attach**; CDP does not replay earlier requests. Bodies of media (video, audio, image, font) are
-  not read, a body over 2 MB is cut, and a body the TV has already dropped is left empty. WebSockets, SSE and
+  not read, a body over 10 MB is cut (the home page's `sections/main` and
+  `products/available/list` are over 2 MB), and a body the TV has already dropped is left empty. WebSockets, SSE and
   worker or iframe requests are not captured. Levels map console to I / D / W / E, so the Log filter's V has nothing.
 - **Console** (`cdp.ts`): `console.*` goes through the browser's own format (`%s %d %i %f %o %O %j`, `%c` dropped),
   `console.error` / `trace` / `assert` carry their stack as the rows after them, `console.group` indents what is
   inside, an uncaught error is one row a line (its own stack), and a thrown string is shown as `Uncaught "…"`.
   Objects are one line from their preview (no expanding); there is no input line. Messages the page wrote before
   attaching arrive too (`Runtime.enable` replays them, seen on the LG, not tested on its own).
+- **Type filter** (Network tab, web TVs only): All / API / Media / Images / Analytics / Other, by `callKind()` in
+  `cdp.ts`. Compared with DevTools on an LG (2026-12-23), no request or console call was missing; what differed was
+  that about 30 API calls sat among manifest polls, images and analytics posts.
+- **Console objects are whole:** `expandArgs` asks the page for the JSON of each plain object or array
+  (`Runtime.callFunctionOn`, cut at 20,000 characters); console lines queue behind it so they stay in order.
+- **Reload app** (web TVs): `Page.reload` on the same session, so the startup requests are listed.
 - **Search box, every tab and platform** (`console-filter.ts`, specced): a word after `-` hides the lines or
   requests holding it (`player -[events] -npaw`); plain words are matched as typed. The Log tab has **Collapse
   repeats**: runs of the same message, numbers aside, fold into one row with `×N` (the LG's `[events] time …` every
