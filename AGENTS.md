@@ -1320,6 +1320,12 @@ webview (`csp` is `null`, as the old stress test did). `cdp.ts` (`CdpTranslator`
   inside, an uncaught error is one row a line (its own stack), and a thrown string is shown as `Uncaught "…"`.
   Objects are one line from their preview (no expanding); there is no input line. Messages the page wrote before
   attaching arrive too (`Runtime.enable` replays them, seen on the LG, not tested on its own).
+- **Type filter** (Network tab, web TVs only): All / API / Media / Images / Analytics / Other, by `callKind()` in
+  `cdp.ts`. Compared with DevTools on an LG (2026-12-23), no request or console call was missing; what differed was
+  that about 30 API calls sat among manifest polls, images and analytics posts.
+- **Console objects are whole:** `expandArgs` asks the page for the JSON of each plain object or array
+  (`Runtime.callFunctionOn`, cut at 20,000 characters); console lines queue behind it so they stay in order.
+- **Reload app** (web TVs): `Page.reload` on the same session, so the startup requests are listed.
 - **Search box, every tab and platform** (`console-filter.ts`, specced): a word after `-` hides the lines or
   requests holding it (`player -[events] -npaw`); plain words are matched as typed. The Log tab has **Collapse
   repeats**: runs of the same message, numbers aside, fold into one row with `×N` (the LG's `[events] time …` every

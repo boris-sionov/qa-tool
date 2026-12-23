@@ -19,7 +19,11 @@ export interface NetworkCall {
     ms: number | null;
     resHeaders: [string, string][];
     resBody: string;
+    /** A web TV's requests only, for the Network tab's type filter. */
+    kind?: CallKind;
 }
+
+export type CallKind = 'api' | 'media' | 'images' | 'analytics' | 'other';
 
 const LINE = /^(\S+ \S+)\s+\d+\s+(\d+) ([VDIWEF]) (.+?)\s*: ?(.*)$/;
 

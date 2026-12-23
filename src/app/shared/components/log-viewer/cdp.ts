@@ -1,4 +1,4 @@
-import {LogLine, NetworkCall} from './logcat';
+import {CallKind, LogLine, NetworkCall} from './logcat';
 
 /** What the viewer takes in from a DevTools session: a call that started or changed, or a console line. */
 export type CdpEvent = {call: NetworkCall} | {line: LogLine};
@@ -34,7 +34,8 @@ function lineOf(ms: number, level: string, tag: string, msg: string): LogLine {
     return {raw: `${time}  ${level}  ${tag}: ${msg}`, time, tid: '0', level, tag, msg};
 }
 
-interface RemoteObject {
+export interface RemoteObject {
+    objectId?: string;
     type?: string;
     subtype?: string;
     value?: unknown;
@@ -92,6 +93,43 @@ export function consoleText(args: RemoteObject[]): string {
         return argText(a);
     });
     return [out, ...args.slice(next).map(argText)].join(' ');
+}
+
+const ANALYTICS = /(^|\.)(sentry\.io|youboranqs01\.com|npaw\.com|litix\.io)$/i;
+const MEDIA_PATH = /\.(ism|isml|livx|mpd|m3u8|m4s|mp4|ts)(\/|$)/i;
+
+/** Which of the type filter's groups a request is in, from its address and the DevTools resource type. */
+export function callKind(url: string, type = ''): CallKind {
+    let host = '', path = url;
+    try { ({hostname: host, pathname: path} = new URL(url)); } catch { /* not a full address */ }
+    if (ANALYTICS.test(host)) return 'analytics';
+    if (type === 'Media' || MEDIA_PATH.test(path)) return 'media';
+    if (type === 'Image') return 'images';
+    return type === 'XHR' || type === 'Fetch' || type === 'Preflight' || path.startsWith('/api/') ? 'api' : 'other';
+}
+
+/** Most of an object a console line shows. */
+const MAX_OBJECT = 20_000;
+const STRINGIFY = `function () {
+    const seen = new WeakSet();
+    return JSON.stringify(this, (k, v) => {
+        if (v && typeof v === 'object') { if (seen.has(v)) return '[repeated]'; seen.add(v); }
+        return v;
+    });
+}`;
+
+/**
+ * Replaces each plain object or array among a console call's arguments with its whole JSON, asked of
+ * the page through `send`. One that cannot be read (gone, too slow, nothing to show) keeps its preview.
+ */
+export async function expandArgs(args: RemoteObject[], send: (method: string, params: object) => Promise<any>): Promise<void> {
+    await Promise.all(args.map(async a => {
+        if (a.type !== 'object' || !a.objectId || (a.subtype && a.subtype !== 'array')) return;
+        const reply = await send('Runtime.callFunctionOn', {objectId: a.objectId, functionDeclaration: STRINGIFY, returnByValue: true});
+        const text = reply?.result?.result?.value;
+        if (typeof text !== 'string' || text === '{}') return;
+        a.value = text.length > MAX_OBJECT ? `${text.slice(0, MAX_OBJECT)}…` : text;
+    }));
 }
 
 /** Text of a response body: UTF-8 when it decodes, otherwise a note with its size. */
@@ -194,6 +232,7 @@ export class CdpTranslator {
         const call: NetworkCall = {
             id: this.nextId++, time: logTime((p.wallTime ?? Date.now() / 1000) * 1000), method: r.method ?? 'GET', url: r.url ?? '',
             reqHeaders: headersOf(r.headers), reqBody: r.postData ?? '', status: null, ms: null, resHeaders: [], resBody: '',
+            kind: callKind(r.url ?? '', p.type),
         };
         this.open.set(p.requestId, {call, t0: p.timestamp, mime: ''});
         events.push({call});
