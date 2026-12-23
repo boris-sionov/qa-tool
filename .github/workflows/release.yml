@@ -34,7 +34,7 @@ jobs:
           - target: linux-arm64
             os: ubuntu-24.04-arm
           - target: macos
-            os: macos-latest
+            os: macos-15-intel
 
     runs-on: ${{ matrix.os }}
 
@@ -107,9 +107,10 @@ jobs:
           # A universal build compiles once per arch and bundles under the universal name, and each
           # looks up the sidecar by its own triple. platform-tools' adb is universal; Samsung's sdb is
           # Intel-only and runs under Rosetta, so the same file serves every name.
+          host=$(rustc -vV | sed -n 's/^host: //p')
           for bin in adb sdb; do
-            for triple in x86_64-apple-darwin universal-apple-darwin; do
-              cp src-tauri/binaries/$bin-aarch64-apple-darwin src-tauri/binaries/$bin-$triple
+            for triple in aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin; do
+              [ "$triple" = "$host" ] || cp src-tauri/binaries/$bin-$host src-tauri/binaries/$bin-$triple
             done
           done
 

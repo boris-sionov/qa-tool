@@ -26,7 +26,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             variant: full
-          - os: macos-latest
+          - os: macos-15-intel
             variant: full
           - os: windows-latest
             variant: full
@@ -35,7 +35,7 @@ jobs:
             rust-target: aarch64-pc-windows-msvc
           - os: ubuntu-24.04
             variant: minimal
-          - os: macos-latest
+          - os: macos-15-intel
             variant: minimal
           - os: windows-latest
             variant: minimal
