@@ -4,10 +4,12 @@ pub mod adb_logcat;
 pub mod adb_phone;
 pub mod apk_library;
 pub mod cmd;
+#[cfg(not(feature = "lite"))]
 pub mod confluence;
 pub mod device;
 pub mod devmode;
 pub mod file;
+#[cfg(not(feature = "lite"))]
 pub mod firebase;
 pub mod net_scan;
 pub mod local_file;

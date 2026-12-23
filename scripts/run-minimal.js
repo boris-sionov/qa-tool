@@ -10,7 +10,7 @@ const [command, ...args] = process.argv.slice(2);
 const config = minimalConfig();
 // Lite serves on its own port, so it can run next to QA Tool (4281) in dev.
 // (`build` is only honoured through --config, not through TAURI_CONFIG.)
-const extra = [];
+const extra = ['--features', 'lite'];
 if (command === 'dev') {
   extra.push('--config', JSON.stringify({build: {beforeDevCommand: 'npm run ng serve -- --port 4282', devUrl: 'http://localhost:4282'}}));
 }

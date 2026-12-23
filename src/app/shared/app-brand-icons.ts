@@ -1,4 +1,5 @@
 import {isPriorityApp} from './known-apps';
+import {TIZEN_BASE} from './brand';
 
 /**
  * Bundled artwork for the OTT apps QA tracks, matched on an app's id and title.
@@ -29,7 +30,7 @@ const BRAND_ICONS: ReadonlyArray<[RegExp, string]> = [
 ];
 
 /** The unbadged FreeTV artwork, for a build with no environment of its own — the store one. */
-export const FREETV_PLAIN_ICON = 'assets/tizen-icons/freetv-tizen-base-icon.png';
+export const FREETV_PLAIN_ICON = TIZEN_BASE;
 
 /**
  * Bundled artwork for an app, or `null` when we ship none and the row keeps its placeholder.

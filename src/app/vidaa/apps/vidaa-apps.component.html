@@ -61,8 +61,8 @@
               <h3>Install from a URL</h3>
               @if (!minimal) {
               <select class="modern-input preset-select" name="preset" [ngModel]="''" (ngModelChange)="fillPreset($event)"
-                      title="Fill the fields with a FreeTV build">
-                <option value="" disabled>Fill with a FreeTV build…</option>
+                      title="Fill the fields with a {{ brand }} build">
+                <option value="" disabled>Fill with a {{ brand }} build…</option>
                 @for (preset of presets; track preset.url) {
                   <option [value]="preset.url">{{ preset.environment }}</option>
                 }
@@ -77,11 +77,13 @@
                 <option value="hisense">1080P</option>
                 <option value="store">720P</option>
               </select>
+              @if (devtoolsAvailable) {
               <label class="devtools-check"
                      title="Each time the app opens it checks for this Mac: if the QA tool is reachable it runs with DevTools, otherwise it opens normally">
                 <input type="checkbox" name="devtools" [(ngModel)]="custom.devtools">
                 <span>With DevTools</span>
               </label>
+              }
               <button class="action-button primary" type="submit" [disabled]="!!busy || !custom.name.trim() || !custom.url.trim()">
                 <i class="bi bi-download"></i><span>Install</span>
               </button>

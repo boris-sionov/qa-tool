@@ -155,6 +155,17 @@ Lite**. Two switches, both set by that script and by CI:
 What Lite hides: Android TV *Install from library*, Samsung and LG *From Confluence*, the Samsung
 *Remote*, the VIDAA FreeTV preset picker, the app rows' **Logs** button (Android TV, LG, Samsung; Android TV's
 *Collect logs* stays), and **Android Phone** and **Apple TV** entirely (chips, home tile, route).
+**Nothing of FreeTV is in Lite** (names, addresses, icons, badges). Three swaps do it:
+- `src/app/shared/brand.ts` holds everything that names FreeTV; Lite builds `brand.lite.ts` instead
+  (`angular.json` `fileReplacements`). New FreeTV data goes there, with an empty twin.
+- `*.component.lite.ts` stubs stand in for the library, Firebase and Confluence dialogs, and
+  `optional-routes.lite.ts` leaves Android Phone and Apple TV out. Lite ships no `freetv-*` assets
+  and no source maps. With no `DEVTOOLS_PORTS`, VIDAA has no Inspect.
+- Rust: the `lite` cargo feature (`run-minimal.js`, `release.yml`) drops Confluence, Firebase, the
+  APK library commands and the FreeTV app names.
+
+`node scripts/check-lite.js` fails when a Lite `dist/` still holds any of it; CI runs it.
+
 LG lists developer apps only in every build, so no TV ever shows a pairing prompt. The Rust
 commands stay compiled in; only the UI is gated.
 

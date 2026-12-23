@@ -114,9 +114,37 @@
                 {
                   "replace": "src/environments/environment.ts",
                   "with": "src/environments/environment.minimal.ts"
+                },
+                {
+                  "replace": "src/app/shared/brand.ts",
+                  "with": "src/app/shared/brand.lite.ts"
+                },
+                {
+                  "replace": "src/app/optional-routes.ts",
+                  "with": "src/app/optional-routes.lite.ts"
+                },
+                {
+                  "replace": "src/app/android-tv/library/apk-library.component.ts",
+                  "with": "src/app/android-tv/library/apk-library.component.lite.ts"
+                },
+                {
+                  "replace": "src/app/android-tv/library/firebase-builds.component.ts",
+                  "with": "src/app/android-tv/library/firebase-builds.component.lite.ts"
+                },
+                {
+                  "replace": "src/app/shared/components/confluence-builds/confluence-builds.component.ts",
+                  "with": "src/app/shared/components/confluence-builds/confluence-builds.component.lite.ts"
+                },
+                {
+                  "replace": "src/app/shared/components/confluence-builds/confluence-builds-dialog.component.ts",
+                  "with": "src/app/shared/components/confluence-builds/confluence-builds-dialog.component.lite.ts"
                 }
               ],
-              "outputHashing": "all"
+              "outputHashing": "all",
+              "sourceMap": false,
+              "assets": [
+                {"glob": "**/*", "input": "src/assets", "output": "assets", "ignore": ["**/freetv-*"]}
+              ]
             }
           },
           "defaultConfiguration": "production"
