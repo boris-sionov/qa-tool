@@ -112,10 +112,10 @@ export class CdpSession {
     }
 
     /** Sends a command and resolves with the TV's answer, or `null` when none comes. */
-    private ask(method: string, params: object): Promise<any> {
+    private ask(method: string, params: object, timeoutMs = 2000): Promise<any> {
         return new Promise(resolve => {
             const id = this.send(method, params);
-            const timer = setTimeout(() => { this.waiting.delete(id); resolve(null); }, 2000);
+            const timer = setTimeout(() => { this.waiting.delete(id); resolve(null); }, timeoutMs);
             this.waiting.set(id, msg => { clearTimeout(timer); resolve(msg); });
         });
     }
@@ -123,7 +123,7 @@ export class CdpSession {
     /** A body can be gone by the time it is asked for (the TV keeps few), which leaves the call without one. */
     private fetchBody(requestId: string): void {
         const tr = this.tr;
-        this.ask('Network.getResponseBody', {requestId}).then(msg => {
+        this.ask('Network.getResponseBody', {requestId}, 30_000).then(msg => {
             if (!msg) return;
             if (tr !== this.tr) return;
             const res = msg.result;

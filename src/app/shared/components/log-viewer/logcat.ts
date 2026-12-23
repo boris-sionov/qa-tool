@@ -21,6 +21,8 @@ export interface NetworkCall {
     resBody: string;
     /** A web TV's requests only, for the Network tab's type filter. */
     kind?: CallKind;
+    /** Bytes received over the wire, when the feed reports it: a skipped body still has a size. */
+    bytes?: number;
 }
 
 export type CallKind = 'api' | 'media' | 'images' | 'analytics' | 'other';

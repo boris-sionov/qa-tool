@@ -9,7 +9,7 @@ export interface CdpResult {
     body?: string;
 }
 
-const MAX_BODY = 2_000_000;
+const MAX_BODY = 10_000_000;
 /** Media is never worth reading: segments and images would fill the list's memory and say nothing. */
 const SKIP_BODY = /^(image|video|audio|font)\/|octet-stream|mp2t|mp4/i;
 
@@ -251,6 +251,7 @@ export class CdpTranslator {
         const entry = this.open.get(p.requestId);
         if (!entry) return {events: []};
         entry.call.ms = Math.max(0, Math.round((p.timestamp - entry.t0) * 1000));
+        if (p.encodedDataLength > 0) entry.call.bytes = p.encodedDataLength;
         if (SKIP_BODY.test(entry.mime)) {
             this.open.delete(p.requestId);
             return {events: [{call: entry.call}]};

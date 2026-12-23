@@ -1324,7 +1324,8 @@ webview (`csp` is `null`, as the old stress test did). `cdp.ts` (`CdpTranslator`
 - **LG:** Logs launches the app, then attaches to port 9998. webOS lists the app id in the target's `description`
   (`tv.freetv.portal.preprod`), not in the page URL, so `match` is the app id and `pickTarget` reads `description`.
 - **Capture starts at attach**; CDP does not replay earlier requests. Bodies of media (video, audio, image, font) are
-  not read, a body over 2 MB is cut, and a body the TV has already dropped is left empty. WebSockets, SSE and
+  not read, a body over 10 MB is cut (the home page's `sections/main` and
+  `products/available/list` are over 2 MB), and a body the TV has already dropped is left empty. WebSockets, SSE and
   worker or iframe requests are not captured. Levels map console to I / D / W / E, so the Log filter's V has nothing.
 - **Console** (`cdp.ts`): `console.*` goes through the browser's own format (`%s %d %i %f %o %O %j`, `%c` dropped),
   `console.error` / `trace` / `assert` carry their stack as the rows after them, `console.group` indents what is

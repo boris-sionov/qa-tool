@@ -245,3 +245,13 @@ describe('expandArgs', () => {
         expect(consoleText(args)).toBe('Object');
     });
 });
+
+describe('request size', () => {
+    it('is the bytes received, even when the body is not read', () => {
+        const tr = new CdpTranslator();
+        tr.handle('Network.requestWillBeSent', {requestId: '1', timestamp: 1, request: {url: 'https://x/a.jpg'}});
+        tr.handle('Network.responseReceived', {requestId: '1', timestamp: 2, response: {status: 200, mimeType: 'image/jpeg'}});
+        const r = tr.handle('Network.loadingFinished', {requestId: '1', timestamp: 3, encodedDataLength: 2048});
+        expect(calls(r.events)[0].bytes).toBe(2048);
+    });
+});
