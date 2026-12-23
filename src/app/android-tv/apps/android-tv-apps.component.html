@@ -82,11 +82,13 @@
                     <span>Launch</span>
                   }
                 </button>
+                @if (!minimal) {
                 <a class="app-action secondary" aria-label="Logs" routerLink="../logs"
                    [queryParams]="{pkg: pkg.id, name: pkg.name, serial: serial}">
                   <i class="bi bi-terminal"></i>
                   <span>Logs</span>
                 </a>
+                }
                 <button class="app-action warning" type="button" aria-label="Kill"
                         [disabled]="killing.has(pkg.id)" (click)="killApp(pkg)">
                   @if (killing.has(pkg.id)) {

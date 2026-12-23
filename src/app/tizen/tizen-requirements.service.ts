@@ -1,4 +1,5 @@
 import {Injectable} from '@angular/core';
+import {Router} from '@angular/router';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {SdbService} from '../core/services/sdb.service';
 import {TizenPrerequisitesComponent} from '../shared/components/tizen-prerequisites/tizen-prerequisites.component';
@@ -8,10 +9,10 @@ import {TizenStateService} from './tizen-state.service';
 /**
  * The Samsung requirements check, kept for the life of the app.
  *
- * Entering Samsung checks quietly. Everything installed: that is remembered (across app starts too)
- * and Samsung just opens. Anything missing: the requirements page opens, on every entry, until the
- * last tool is installed. The button next to Add New Device on the Manage page opens the page any
- * time. Only the page saves its full results: a quiet check that saved them would hide from the page
+ * Before Samsung opens there is a page (`/tizen-setup`, behind `tizenSetupGuard`). Entering Samsung
+ * then checks quietly: everything installed is remembered (across app starts too), anything missing
+ * goes back to the page. The button next to Add New Device on the Manage page opens the same list as
+ * a dialog. Only the list saves its full results: a quiet check that saved them would hide from it
  * what changed since QA last looked.
  */
 @Injectable({providedIn: 'root'})
@@ -22,7 +23,7 @@ export class TizenRequirementsService {
     private verified = false;
     private pageOpen = false;
 
-    constructor(private sdb: SdbService, private state: TizenStateService, private modalService: NgbModal) {}
+    constructor(private sdb: SdbService, private state: TizenStateService, private modalService: NgbModal, private router: Router) {}
 
     /** Opens the requirements page, then checks again in case something was fixed meanwhile. */
     async open(): Promise<void> {
@@ -37,14 +38,16 @@ export class TizenRequirementsService {
     }
 
     /**
-     * Called on entering Samsung. Never holds Samsung up: with everything remembered as installed
-     * the check runs behind the open page, once per app start; with something missing — or nothing
-     * known yet, as on a first start — the page opens as soon as the check says so, every time.
+     * Called on entering Samsung. Never holds Samsung up: the check runs behind the open page, once
+     * per app start while everything is there.
      */
     async autoCheck(): Promise<void> {
         if (this.pageOpen || this.verified) return;
         await this.run();
-        if (this.missing) await this.open();
+        // Passed earlier and something has gone since. Only while QA is still in Samsung.
+        if (this.missing && this.router.url.startsWith('/tizen/')) {
+            await this.router.navigate(['/tizen-setup'], {queryParams: {then: this.router.url}});
+        }
     }
 
     private async run(): Promise<void> {

@@ -70,6 +70,7 @@ const STAGES: Record<PlatformId, Stage> = {
 export class PlatformSelectorComponent implements OnInit, OnDestroy {
     readonly appName = AppConfig.appName;
     readonly appVersion = APP_VERSION;
+    readonly minimal = AppConfig.minimal;
     /** Android Phone is left out of QA Tool Lite. */
     /** The platform shown on the stage; none means the overview. */
     current: PlatformInfo | null = null;

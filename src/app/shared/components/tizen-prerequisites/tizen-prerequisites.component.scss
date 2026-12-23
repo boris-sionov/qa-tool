@@ -17,6 +17,23 @@ $text-secondary: #A8B8CC;
   // hides its overflow; without a scrolling child of our own the list is just cut off.
   // .modal-content is a flex column, so min-height: 0 lets this shrink to fit it.
   min-height: 0;
+
+  // The `/tizen-setup` page: no modal around it to size it.
+  &.page {
+    width: min(800px, calc(100% - 48px));
+    max-height: calc(100vh - 48px);
+    margin: 0 auto;
+    position: relative;
+    top: 24px;
+  }
+}
+
+// The platform shells paint the dark background; the page is outside them.
+:host:has(.page) {
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(135deg, $bg-dark 0%, $bg-light 100%);
 }
 
 .prereq-body {

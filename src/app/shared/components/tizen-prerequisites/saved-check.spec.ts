@@ -1,5 +1,5 @@
 import {TizenPrereqCheck, TizenPrerequisites} from '../../../core/services/sdb.service';
-import {allInstalled, changedChecks, loadReady, loadSavedCheck, saveCheck, saveReady} from './saved-check';
+import {allInstalled, changedChecks, loadReady, loadSavedCheck, saveCheck, saveReady, needsSetup} from './saved-check';
 
 function check(id: string, detail = 'v1', status: TizenPrereqCheck['status'] = 'ok'): TizenPrereqCheck {
     return {id, label: id, status, detail, hint: null};
@@ -54,5 +54,16 @@ describe('saved check', () => {
     it('ignores a broken entry', () => {
         localStorage.setItem('smart-tv-qa-tizen-requirements', '{"at":1}');
         expect(loadSavedCheck()).toBeNull();
+    });
+});
+
+describe('needsSetup', () => {
+    it('holds Samsung until the page was passed, even with everything installed', () => {
+        expect(needsSetup(false, true)).toBeTrue();
+        expect(needsSetup(true, true)).toBeFalse();
+    });
+
+    it('holds it again when something has gone missing', () => {
+        expect(needsSetup(true, false)).toBeTrue();
     });
 });

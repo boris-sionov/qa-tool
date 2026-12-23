@@ -12,8 +12,7 @@ describe('availablePlatforms', () => {
         expect(ids('linux', false)).not.toContain('apple-tv');
     });
 
-    it('keeps Apple TV in Lite, which drops only Android Phone', () => {
-        expect(ids('macos', true)).toContain('apple-tv');
-        expect(ids('macos', true)).not.toContain('android-phone');
+    it('leaves Android Phone and Apple TV out of Lite', () => {
+        expect(ids('macos', true)).toEqual(['android-tv', 'lg', 'tizen', 'vidaa']);
     });
 });

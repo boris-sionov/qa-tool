@@ -1,4 +1,4 @@
-<div class="prereq-dialog">
+<div class="prereq-dialog" [class.page]="!modal">
   <div class="prereq-header">
     <div class="header-icon"
          [class.ok]="!running && !error && failed === 0"
@@ -20,7 +20,7 @@
           {{ error }}
         } @else if (failed > 0) {
           {{ failed }} of {{ checks.length }} missing — installing on a Samsung TV will fail until they are installed.
-          This page opens every time you enter Samsung until the last one is.
+          Samsung stays closed until the last one is.
         } @else {
           Everything the Samsung flows need is installed. This is remembered, so Samsung opens straight away.
         }
@@ -103,7 +103,7 @@
   </div>
 
   <div class="prereq-footer">
-    @if (studioPath && !running) {
+    @if (modal && studioPath && !running) {
       <button class="btn-ghost" type="button" (click)="openTool('device')" [disabled]="opening !== null" title="Tizen Studio Device Manager">
         @if (opening === 'device') {
           <app-spinner size="sm" tone="inherit"></app-spinner> Opening…
@@ -119,15 +119,18 @@
         }
       </button>
     }
+    @if (!modal) {
+      <button class="btn-ghost" type="button" (click)="home()"><i class="bi bi-house"></i> Back to Home</button>
+    }
     <span class="spacer"></span>
     <button class="btn-ghost" type="button" [disabled]="running" (click)="run()">
       <i class="bi bi-arrow-clockwise"></i> Check again
     </button>
-    @if (!running && !error && checks.length && failed === 0) {
-      <button class="btn-primary-modern" type="button" (click)="modal.close(true)">
+    @if (passed) {
+      <button class="btn-primary-modern" type="button" (click)="modal ? modal.close(true) : enter()">
         <i class="bi bi-check2"></i> Continue
       </button>
-    } @else {
+    } @else if (modal) {
       <button class="btn-ghost" type="button" (click)="modal.close(false)">Close</button>
     }
   </div>

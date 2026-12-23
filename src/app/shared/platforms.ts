@@ -33,9 +33,9 @@ function hostOs(): string {
 /** Apple TV runs through Xcode's `devicectl`, which only exists on a Mac. */
 export const IS_MAC = hostOs() === 'macos';
 
-/** The platforms a build offers on `os`: Lite leaves Android Phone out, and only a Mac has Apple TV. */
+/** The platforms a build offers on `os`: Lite leaves Android Phone and Apple TV out, and only a Mac has Apple TV. */
 export function availablePlatforms(os: string, minimal: boolean): PlatformInfo[] {
-    return PLATFORMS.filter(p => !(minimal && p.id === 'android-phone') && !(os !== 'macos' && p.id === 'apple-tv'));
+    return PLATFORMS.filter(p => !(minimal && (p.id === 'android-phone' || p.id === 'apple-tv')) && !(os !== 'macos' && p.id === 'apple-tv'));
 }
 
 export const AVAILABLE_PLATFORMS = availablePlatforms(hostOs(), AppConfig.minimal);

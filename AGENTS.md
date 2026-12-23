@@ -153,7 +153,8 @@ Lite**. Two switches, both set by that script and by CI:
   devices, logs and app data. On Linux the package and binary are `qa-tool-lite`.
 
 What Lite hides: Android TV *Install from library*, Samsung and LG *From Confluence*, the Samsung
-*Remote*, the VIDAA FreeTV preset picker, and **Android Phone** entirely (chips, home tile, route).
+*Remote*, the VIDAA FreeTV preset picker, the app rows' **Logs** button (Android TV, LG, Samsung; Android TV's
+*Collect logs* stays), and **Android Phone** and **Apple TV** entirely (chips, home tile, route).
 LG lists developer apps only in every build, so no TV ever shows a pairing prompt. The Rust
 commands stay compiled in; only the UI is gated.
 
@@ -338,7 +339,7 @@ Keep them as they are.
 
 ### Home Page And Platform Rail
 
-`shared/platforms.ts` lists the six platforms (name, logo, route); Lite drops Android Phone, and only a Mac
+`shared/platforms.ts` lists the six platforms (name, logo, route); Lite drops Android Phone and Apple TV, and only a Mac
 shows Apple TV (`availablePlatforms(os, minimal)`; its route exists only on a Mac too). The app has
 one accent colour (`#5B9FF5`) — platforms are told apart by their logos, not by colour.
 `PlatformRailComponent` is the column of their logos (`assets/platform-logos/*.webp`, 512 px,
@@ -702,14 +703,20 @@ badge. Giving it one needs an unbadged 2.0 base.
 
 #### Prerequisites Check
 
-Entering Samsung runs `tizen_check_prerequisites` quietly (`TizenRequirementsService.autoCheck`):
-once per app start when everything is there, on every entry while something is missing. Something
-missing opens the list **on every entry**, until the last tool is installed (the list says so, and
-numbers the install cards, each saying what to download, from where and how; the app downloads
-nothing itself — there is no Download button, only links QA opens on purpose). Everything installed is remembered in
-`localStorage` `smart-tv-qa-tizen-ready` (`saved-check.ts`), so Samsung opens at once; the quiet check
-still runs once per start behind it, and a miss clears the flag and brings the list back. The list's
-own check updates the flag too, and its **Continue** button replaces Close once everything passes.
+**A page stands before Samsung, in both builds.** `/tizen-setup` (`TizenPrerequisitesComponent` with no
+modal) guards every Samsung route (`tizenSetupGuard`). QA gets past it only with everything passing, by
+pressing Continue — the first time even when all is installed (`smart-tv-qa-tizen-gate-passed`); later
+Samsung opens at once. The page always shows **Back to Home** and **Check again**, plus **Continue** once
+everything passes. It has no Device Manager / Certificate Manager buttons (those are on the dialog). It
+blocks on Device Manager and Certificate Manager too, though list, launch and inspect need neither
+(QA's call, 2026-12-22). The app downloads nothing from the list — there is no Download button, only links
+QA opens on purpose.
+
+Entering Samsung also runs `tizen_check_prerequisites` quietly (`TizenRequirementsService.autoCheck`), once
+per app start while everything is there. Everything installed is remembered in `localStorage`
+`smart-tv-qa-tizen-ready` (`saved-check.ts`); a miss clears the flag and goes back to the page. The list's
+own check updates the flag too.
+
 **Requirements**, next to Add New Device on the
 Samsung Manage page, opens it any time, and turns amber while something is missing. The dialog also opens Tizen Studio's **Device Manager** and **Certificate
 Manager** (on macOS through `open` on their `.app` bundles — the bare binaries the code used to

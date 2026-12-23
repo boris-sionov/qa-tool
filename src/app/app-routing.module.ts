@@ -4,6 +4,7 @@ import {RouterModule, Routes} from '@angular/router';
 import {LgComponent} from './lg/lg.component';
 import {LogViewerComponent} from './shared/components/log-viewer/log-viewer.component';
 import {IS_MAC} from './shared/platforms';
+import {tizenSetupGuard} from './tizen/tizen-setup.guard';
 
 const routes: Routes = [
     {
@@ -27,7 +28,14 @@ const routes: Routes = [
     },
     {
         path: 'tizen',
+        canActivate: [tizenSetupGuard],
         loadChildren: () => import('./tizen/tizen.module').then(m => m.TizenModule),
+    },
+    // The Samsung requirements as a page of their own, before Samsung.
+    {
+        path: 'tizen-setup',
+        loadComponent: () => import('./shared/components/tizen-prerequisites/tizen-prerequisites.component')
+            .then(m => m.TizenPrerequisitesComponent),
     },
     {
         path: 'vidaa',
@@ -38,8 +46,8 @@ const routes: Routes = [
         path: 'android-phone',
         loadChildren: () => import('./android-phone/android-phone.module').then(m => m.AndroidPhoneModule),
     }]),
-    // Apple TV needs Xcode, so only a Mac has it.
-    ...(IS_MAC ? [{
+    // Apple TV needs Xcode, so only a Mac has it. The minimal build leaves it out.
+    ...(IS_MAC && !AppConfig.minimal ? [{
         path: 'apple-tv',
         loadChildren: () => import('./apple-tv/apple-tv.module').then(m => m.AppleTvModule),
     }] : []),

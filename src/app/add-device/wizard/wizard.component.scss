@@ -49,7 +49,28 @@ $border-color: rgba(91, 159, 245, 0.2);
   font-weight: 700;
   color: $text-primary;
   letter-spacing: -0.3px;
-}.step {
+}
+
+.step-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.step-line {
+  width: 32px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 1px;
+  transition: background 0.3s ease;
+
+  &.complete {
+    background: $accent-green;
+  }
+}
+
+.step {
   width: 28px;
   height: 28px;
   border-radius: 50%;
