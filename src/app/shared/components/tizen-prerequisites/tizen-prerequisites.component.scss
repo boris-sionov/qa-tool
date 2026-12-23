@@ -261,6 +261,13 @@ $text-secondary: #A8B8CC;
   }
 }
 
+.check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .prereq-footer {
   display: flex;
   align-items: center;

@@ -1,6 +1,7 @@
 import {Component, OnInit, Optional} from '@angular/core';
 import {ActivatedRoute, Router} from '@angular/router';
 import {CommonModule} from '@angular/common';
+import {open as showOpenDialog} from '@tauri-apps/plugin-dialog';
 import {NgbActiveModal, NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {SdbService, TizenPrereqCheck, TizenPrerequisites} from '../../../core/services/sdb.service';
 import {TizenStateService} from '../../../tizen/tizen-state.service';
@@ -92,6 +93,23 @@ export class TizenPrerequisitesComponent implements OnInit {
         } finally {
             this.running = false;
         }
+    }
+
+    get savedStudioPath(): string | null {
+        return this.state.getStudioPath();
+    }
+
+    /** For a Studio installed outside the default folders. The check that follows says if it is the wrong one. */
+    async chooseStudio(): Promise<void> {
+        const folder = await showOpenDialog({title: 'Tizen Studio folder', directory: true, multiple: false});
+        if (!folder) return;
+        this.state.setStudioPath(folder);
+        await this.run();
+    }
+
+    async useDefaultStudio(): Promise<void> {
+        this.state.setStudioPath(null);
+        await this.run();
     }
 
     private show(result: TizenPrerequisites, at: number): void {

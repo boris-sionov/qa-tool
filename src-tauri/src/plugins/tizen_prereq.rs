@@ -66,7 +66,8 @@ pub struct TizenPrerequisites {
 /// Samsung's tools are installed by hand, from Samsung's own installer: nothing in QA Tool installs
 /// them (Windows Smart App Control blocks the unsigned programs such an install would run).
 const INSTALL_STUDIO_HINT: &str =
-    "Install Tizen Studio by hand from Samsung's installer — the steps below have the commands.";
+    "Install Tizen Studio by hand from Samsung's installer — the steps below have the commands. \
+     Already installed somewhere else? Choose its folder on the Tizen Studio row.";
 
 /// Windows Smart App Control refuses unsigned programs it has no reputation for, with
 /// "An Application Control policy has blocked this file" (os error 4551). Reinstalling does not
@@ -152,8 +153,7 @@ fn resolve_studio(saved: Option<&str>, candidates: &[String]) -> (Option<String>
         (Some(s), _) if has_cli(s) => (Some(s.to_owned()), PrereqCheck::ok(ID, LABEL, describe(s))),
         (Some(s), Some(found)) => {
             let detail = format!("Saved path {s} has no Tizen CLI; found one at {found}");
-            let hint = "Set up the signing certificate again (Samsung → Apps → Configure) so the \
-                        app saves the current Tizen Studio location.";
+            let hint = "Press Choose folder or Use default location to save the current Tizen Studio folder.";
             (Some(found), PrereqCheck::fail(ID, LABEL, detail, hint))
         }
         (Some(s), None) => (

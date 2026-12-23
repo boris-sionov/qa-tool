@@ -748,6 +748,10 @@ removed on 2026-12-01; see "Smart App Control"):
 Certificate profiles and the TVs they cover are not on the list (dropped in `34ecf28`): they are set up
 after the install, and `tizen_install_signed` checks them per TV anyway.
 
+**Another folder.** The Tizen Studio row has **Choose folder…** (saves `smart-tv-qa-tizen-studio-path`
+and checks again) and, when a path is saved, **Use default location** (clears it). Saving a certificate
+keeps a saved path.
+
 **One-click install.** On the Tizen Studio guide the dialog offers **Install Tizen Studio CLI**
 (`TizenPrerequisitesComponent.installStudio` → `SdbService.installTizenStudio` → Rust
 `tizen_install_studio` in `plugins/tizen_install.rs`, on `adb-manager`). It downloads Samsung's CLI
