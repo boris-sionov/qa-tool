@@ -1619,6 +1619,9 @@ sudo apt-get install -y build-essential pkg-config cmake perl file libssl-dev li
 
 ## CI
 
+Mac jobs run on `macos-15-intel`, not `macos-latest`: on 2026-12-23 about half of the Apple Silicon
+jobs never got a machine. The release `.dmg` is still universal.
+
 - `.github/workflows/build-verify.yml` — build on push/PR to `main` across Linux, macOS, Windows
   x64 + Windows ARM64.
 - `.github/workflows/release.yml` — on published release (or manual dispatch), builds all targets
