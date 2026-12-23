@@ -113,7 +113,8 @@ export class TizenWizardComponent implements OnInit {
         // folder. It used to be guessed from the certificate's path (`<home>/tizen-studio`), which on
         // Windows came out as `/Users/<name>/tizen-studio`, a path that does not exist, and the signed
         // install then failed to find the Tizen CLI.
-        const studio = await this.sdb.detectTizenStudio().catch(() => null);
+        // A folder already saved (maybe chosen by hand in Requirements) is kept.
+        const studio = this.state.getStudioPath() ? null : await this.sdb.detectTizenStudio().catch(() => null);
         if (studio?.path) {
             this.state.setStudioPath(studio.path);
         }

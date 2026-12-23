@@ -64,6 +64,18 @@
               @if (check.hint) {
                 <div class="check-hint">{{ check.hint }}</div>
               }
+              @if (check.id === 'studio') {
+                <div class="check-actions">
+                  <button class="btn-ghost" type="button" [disabled]="running" (click)="chooseStudio()">
+                    <i class="bi bi-folder2-open"></i> Choose folder…
+                  </button>
+                  @if (savedStudioPath) {
+                    <button class="btn-ghost" type="button" [disabled]="running" (click)="useDefaultStudio()">
+                      Use default location
+                    </button>
+                  }
+                </div>
+              }
             </div>
           </li>
         }
