@@ -26,6 +26,7 @@ import {InstallRefusal, installRefusal, refusalDialog} from './install-refusal';
     styleUrls: ['./android-tv-apps.component.scss']
 })
 export class AndroidTvAppsComponent implements OnInit, OnDestroy {
+    readonly minimal = AppConfig.minimal;
     readonly installSources: InstallSource[] = [{id: 'file', label: 'From file', icon: 'bi-folder2-open'}, ...(AppConfig.minimal ? [] : [{id: 'library', label: 'From library', icon: 'bi-collection', hint: 'A version from the shared APK library — downgrades allowed'}])];
 
     packages: AdbPackageInfo[] | null = null;

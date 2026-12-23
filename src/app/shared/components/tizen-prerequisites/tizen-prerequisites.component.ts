@@ -1,4 +1,5 @@
-import {Component, OnInit} from '@angular/core';
+import {Component, OnInit, Optional} from '@angular/core';
+import {ActivatedRoute, Router} from '@angular/router';
 import {CommonModule} from '@angular/common';
 import {NgbActiveModal, NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {SdbService, TizenPrereqCheck, TizenPrerequisites} from '../../../core/services/sdb.service';
@@ -6,7 +7,7 @@ import {TizenStateService} from '../../../tizen/tizen-state.service';
 import {extractMessage} from '../../../core/utils/error.utils';
 import {ExternalLinkDirective} from '../../directives';
 import {FixGuide, fixGuidesFor, osLabel} from './tizen-fix-guides';
-import {allInstalled, changedChecks, loadSavedCheck, saveCheck, saveReady} from './saved-check';
+import {allInstalled, changedChecks, loadSavedCheck, saveCheck, saveGatePassed, saveReady} from './saved-check';
 import {SpinnerComponent} from '../spinner/spinner.component';
 
 /**
@@ -16,6 +17,9 @@ import {SpinnerComponent} from '../spinner/spinner.component';
  *
  * It opens on the last saved check, checks again straight away, and marks every row that came out
  * different from the saved one.
+ *
+ * A dialog (`open`), and also the `/tizen-setup` page that Samsung waits behind: with no
+ * modal there is no Close, only Back to Home, and Continue once everything passes.
  */
 @Component({
     selector: 'app-tizen-prerequisites',
@@ -38,14 +42,31 @@ export class TizenPrerequisitesComponent implements OnInit {
     changes = new Map<string, TizenPrereqCheck | null>();
 
     constructor(
-        public modal: NgbActiveModal,
+        @Optional() public modal: NgbActiveModal | null,
         private sdb: SdbService,
         private state: TizenStateService,
+        private router: Router,
+        private route: ActivatedRoute,
     ) {}
 
     static open(modalService: NgbModal): Promise<void> {
         const ref = modalService.open(TizenPrerequisitesComponent, {centered: true, scrollable: true, size: 'lg'});
         return ref.result.then(() => undefined, () => undefined);
+    }
+
+    get passed(): boolean {
+        return !this.running && !this.error && this.checks.length > 0 && this.failed === 0;
+    }
+
+    /** Page only: remember it was passed and go where QA was heading. */
+    enter(): void {
+        saveGatePassed();
+        const then = this.route.snapshot.queryParamMap.get('then');
+        void this.router.navigateByUrl(then?.startsWith('/tizen/') ? then : '/tizen/apps', {replaceUrl: true});
+    }
+
+    home(): void {
+        void this.router.navigateByUrl('/');
     }
 
     ngOnInit(): void {

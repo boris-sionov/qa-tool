@@ -88,6 +88,7 @@
                     <span>Launch</span>
                   }
                 </button>
+                @if (!minimal) {
                 <button class="app-action secondary" type="button" aria-label="Logs"
                         (click)="openLogs(app)" [disabled]="!!openingLogs">
                   @if (openingLogs === app.id) {
@@ -97,6 +98,7 @@
                   }
                   <span>Logs</span>
                 </button>
+                }
                 <button class="app-action warning" type="button" aria-label="Kill" (click)="killApp(app)"
                         [disabled]="killing === app.id">
                   @if (killing === app.id) {

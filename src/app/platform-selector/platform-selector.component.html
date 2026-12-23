@@ -52,8 +52,13 @@
     <section class="overview" [attr.aria-label]="appName">
       <h1>{{ appName }}</h1>
       <p class="lead">
-        Install, launch and inspect apps on the TVs and phones you test, from one window: Android TV,
-        LG webOS, Samsung Tizen, VIDAA and Android phones.
+        @if (minimal) {
+          Install, launch and inspect apps on the TVs you test, from one window: Android TV, LG webOS,
+          Samsung Tizen and VIDAA.
+        } @else {
+          Install, launch and inspect apps on the TVs and phones you test, from one window: Android TV,
+          LG webOS, Samsung Tizen, VIDAA and Android phones.
+        }
       </p>
 
       <ul class="features">

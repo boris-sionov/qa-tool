@@ -51,6 +51,33 @@ export function saveReady(ready: boolean): void {
     }
 }
 
+const PASSED_KEY = 'smart-tv-qa-tizen-gate-passed';
+
+/** Whether QA has ever pressed Continue on the setup page. */
+export function loadGatePassed(): boolean {
+    try {
+        return localStorage.getItem(PASSED_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+export function saveGatePassed(): void {
+    try {
+        localStorage.setItem(PASSED_KEY, '1');
+    } catch {
+        // Not remembering only shows the setup page again.
+    }
+}
+
+/**
+ * Whether Samsung stays behind the setup page: until QA has continued past it once, and again
+ * whenever the last check found something missing.
+ */
+export function needsSetup(passed: boolean, ready: boolean): boolean {
+    return !(passed && ready);
+}
+
 /** Whether every row of a check passed. */
 export function allInstalled(result: TizenPrerequisites): boolean {
     return result.checks.length > 0 && result.checks.every(c => c.status !== 'fail');
