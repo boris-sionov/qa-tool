@@ -327,6 +327,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
                 p => dialog.update(TITLE, p.percent),
                 icon?.wgtIcon,
             );
+            tizenLog(`installed ${path} on ${this.serial}`);
             dialog.update(TITLE, 99);
             if (this.serial) this.state.invalidateApps(this.serial);
             await this.loadApps();
@@ -335,6 +336,7 @@ export class TizenAppsComponent implements OnInit, OnDestroy {
             progressClosed = true;
             progress.close(true);
             const msg = typeof e === 'string' ? e : ((e as Error)?.message ?? String(e));
+            tizenLog(`install of ${path} on ${this.serial} failed`, msg);
             // Match the bracketed pkgmgr codes (`install failed[118, -12]`) rather than a
             // bare '-11' / '-12', which also turn up in paths and version strings.
             const friendly =
