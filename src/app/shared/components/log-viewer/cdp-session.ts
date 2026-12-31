@@ -1,5 +1,5 @@
 import {fetch as tauriFetch} from '@tauri-apps/plugin-http';
-import {CdpEvent, CdpTargetInfo, CdpTranslator, pickTarget} from './cdp';
+import {CdpEvent, CdpTargetInfo, CdpTranslator, expandArgs, pickTarget} from './cdp';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -44,6 +44,8 @@ export class CdpSession {
     private tr = new CdpTranslator();
     private waiting = new Map<number, (result: any) => void>();
     private done = false;
+    /** Console messages wait here for their objects to be read, so they stay in order. */
+    private consoleQueue: Promise<void> = Promise.resolve();
 
     constructor(private url: string, private handlers: CdpHandlers) {}
 
@@ -75,6 +77,11 @@ export class CdpSession {
         this.tr = new CdpTranslator();
     }
 
+    /** Reloads the app's page, so what it does on startup is listed too. */
+    reload(): void {
+        this.send('Page.reload');
+    }
+
     private send(method: string, params: object = {}): number {
         const id = this.nextId++;
         this.ws?.send(JSON.stringify({id, method, params}));
@@ -90,16 +97,34 @@ export class CdpSession {
             return;
         }
         if (!msg.method) return;
-        const r = this.tr.handle(msg.method, msg.params ?? {});
+        const params = msg.params ?? {};
+        if (msg.method === 'Runtime.consoleAPICalled') {
+            const tr = this.tr;
+            this.consoleQueue = this.consoleQueue.then(async () => {
+                await expandArgs(params.args ?? [], (m, p) => this.ask(m, p));
+                if (tr === this.tr) tr.handle(msg.method, params).events.forEach(e => this.handlers.event(e));
+            });
+            return;
+        }
+        const r = this.tr.handle(msg.method, params);
         r.events.forEach(e => this.handlers.event(e));
         if (r.body) this.fetchBody(r.body);
+    }
+
+    /** Sends a command and resolves with the TV's answer, or `null` when none comes. */
+    private ask(method: string, params: object, timeoutMs = 2000): Promise<any> {
+        return new Promise(resolve => {
+            const id = this.send(method, params);
+            const timer = setTimeout(() => { this.waiting.delete(id); resolve(null); }, timeoutMs);
+            this.waiting.set(id, msg => { clearTimeout(timer); resolve(msg); });
+        });
     }
 
     /** A body can be gone by the time it is asked for (the TV keeps few), which leaves the call without one. */
     private fetchBody(requestId: string): void {
         const tr = this.tr;
-        const id = this.send('Network.getResponseBody', {requestId});
-        this.waiting.set(id, msg => {
+        this.ask('Network.getResponseBody', {requestId}, 30_000).then(msg => {
+            if (!msg) return;
             if (tr !== this.tr) return;
             const res = msg.result;
             tr.bodyArrived(requestId, res ? res.body : null, !!res?.base64Encoded).events.forEach(e => this.handlers.event(e));

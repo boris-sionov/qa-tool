@@ -19,7 +19,13 @@ export interface NetworkCall {
     ms: number | null;
     resHeaders: [string, string][];
     resBody: string;
+    /** A web TV's requests only, for the Network tab's type filter. */
+    kind?: CallKind;
+    /** Bytes received over the wire, when the feed reports it: a skipped body still has a size. */
+    bytes?: number;
 }
+
+export type CallKind = 'api' | 'media' | 'images' | 'analytics' | 'other';
 
 const LINE = /^(\S+ \S+)\s+\d+\s+(\d+) ([VDIWEF]) (.+?)\s*: ?(.*)$/;
 

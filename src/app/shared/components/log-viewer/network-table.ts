@@ -61,7 +61,7 @@ export function pathOf(c: NetworkCall): string {
 export const startOf = (c: NetworkCall): string => c.time.split(' ')[1]?.split('.')[0] ?? c.time;
 
 export const sizeOf = (c: NetworkCall): string => {
-    const n = c.resBody.length;
+    const n = c.bytes ?? c.resBody.length;
     return !c.status ? '' : n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 };
 
@@ -86,7 +86,7 @@ function sortValue(c: NetworkCall, key: ColumnKey): string | number {
     switch (key) {
         case 'code': return c.status ?? -1;
         case 'duration': return c.ms ?? -1;
-        case 'size': return c.status ? c.resBody.length : -1;
+        case 'size': return c.status ? c.bytes ?? c.resBody.length : -1;
         case 'start': return c.time;
         default: return cellText(c, key).toLowerCase();
     }

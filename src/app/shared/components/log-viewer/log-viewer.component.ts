@@ -9,7 +9,7 @@ import {readCdpTarget, readLogTarget} from './log-target';
 import {CdpEvent} from './cdp';
 import {collapseRepeats, matchesQuery, parseQuery, ShownLine} from './console-filter';
 import {CdpSession, discoverTarget} from './cdp-session';
-import {CURL_TAG, isSecretHeader, LogLine, maskLine, NetworkCall, NetworkTracker, parseLine} from './logcat';
+import {CallKind, CURL_TAG, isSecretHeader, LogLine, maskLine, NetworkCall, NetworkTracker, parseLine} from './logcat';
 import {
     callsToText, contentType, defaultView, hexDump, highlightJson, JsonNode, manifestUrl, nextRow, parseJson, queryParams, rawText, Side, Token, toCurl, View,
     VIEW_LABEL, viewsFor,
@@ -57,6 +57,10 @@ export class LogViewerComponent implements OnInit, OnDestroy {
     tab: 'network' | 'log' = 'network';
     level = 'V';
     search = '';
+    /** Network tab of a web TV: show one group of requests. */
+    kind: CallKind | 'all' = 'all';
+    readonly kinds: [CallKind | 'all', string][] =
+        [['all', 'All'], ['api', 'API'], ['media', 'Media'], ['images', 'Images'], ['analytics', 'Analytics'], ['other', 'Other']];
     paused = false;
     showSecrets = false;
     status: 'connecting' | 'live' | 'ended' | 'error' = 'connecting';
@@ -208,7 +212,7 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         const min = LEVELS.indexOf(this.level);
         const shown = this.lines.filter(l => LEVELS.indexOf(l.level) >= min && matchesQuery(l.raw, q));
         this.visibleLines = (this.collapse ? collapseRepeats(shown) : shown).slice(-SHOWN);
-        this.visibleCalls = sortCalls(this.calls.filter(c => matchesQuery(`${c.method} ${c.url} ${c.status}`, q)), this.sort);
+        this.visibleCalls = sortCalls(this.calls.filter(c => (this.kind === 'all' || c.kind === this.kind) && matchesQuery(`${c.method} ${c.url} ${c.status}`, q)), this.sort);
     }
 
     views(c: NetworkCall, side: Side): View[] { return viewsFor(c, side); }
@@ -323,6 +327,11 @@ export class LogViewerComponent implements OnInit, OnDestroy {
         this.tracker = new NetworkTracker();
         this.cdp?.forget();
         this.refresh();
+    }
+
+    reloadApp(): void {
+        this.clear();
+        this.cdp?.reload();
     }
 
     text(line: LogLine): string {

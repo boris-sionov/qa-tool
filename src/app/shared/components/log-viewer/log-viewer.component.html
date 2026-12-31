@@ -189,6 +189,11 @@
         @for (l of levels; track l) { <option [value]="l">{{ l }}+</option> }
       </select>
     }
+    @if (tab === 'network' && feed === 'cdp') {
+      <select [(ngModel)]="kind" (ngModelChange)="refresh()" aria-label="Request type">
+        @for (k of kinds; track k[0]) { <option [value]="k[0]">{{ k[1] }}</option> }
+      </select>
+    }
     <input id="logs-filter" type="search" [(ngModel)]="search" (ngModelChange)="refresh()"
            [placeholder]="tab === 'network' ? 'URL, method or status; -word hides' : 'Search the log; -word hides'">
     @if (tab === 'log') {
@@ -196,6 +201,12 @@
               title="Fold runs of the same message into one line with a count (numbers are ignored)"
               (click)="collapse = !collapse; refresh()">
         <i class="bi bi-layers"></i>Collapse repeats
+      </button>
+    }
+    @if (feed === 'cdp') {
+      <button type="button" class="tool" (click)="reloadApp()" [disabled]="status !== 'live'"
+              title="Restart the app's page, so its startup requests are listed">
+        <i class="bi bi-arrow-clockwise"></i>Reload app
       </button>
     }
     <button type="button" class="tool" (click)="paused = !paused">
