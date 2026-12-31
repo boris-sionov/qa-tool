@@ -1,7 +1,10 @@
 <div class="vidaa-info">
-  @if (!state.connected || !state.tvInfo) {
-    <app-empty-state [link]="['../apps']"></app-empty-state>
+  @if (!device && !devkit) {
+    <app-device-picker kicker="Hisense VIDAA" [devices]="pickerDevices" (pick)="pick($event)"></app-device-picker>
   } @else {
+    @if (device) {
+      <app-device-chip [name]="device.name" (back)="back()"></app-device-chip>
+    }
     <section class="card-panel">
       <h3>TV Information</h3>
       <dl class="info-grid">
@@ -10,8 +13,12 @@
           <dd>{{ row[1] }}</dd>
         }
       </dl>
+      @if (!devkit) {
+        <p class="hint">Model and firmware come from DevKit: connect with its code on the Apps page.</p>
+      }
     </section>
 
+    @if (devkit) {
     <section class="card-panel">
       <div class="log-head">
         <h3>DevKit Log</h3>
@@ -30,7 +37,6 @@
         </div>
       }
     </section>
+    }
   }
-
-  <app-vidaa-mqtt></app-vidaa-mqtt>
 </div>

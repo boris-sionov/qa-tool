@@ -13,7 +13,7 @@ export interface ScannedTv {
     ready: boolean;
 }
 
-const LABELS: Record<Platform, {title: string; ready: string; notReady: string; hint: string}> = {
+const LABELS: Record<Platform | 'vidaa', {title: string; ready: string; notReady: string; hint: string}> = {
     'android-tv': {
         title: 'Android TVs', ready: 'ADB on', notReady: 'ADB off',
         hint: 'turn on Developer options → Network debugging (or USB debugging) on the TV',
@@ -21,6 +21,9 @@ const LABELS: Record<Platform, {title: string; ready: string; notReady: string; 
     tizen: {
         title: 'Samsung TVs', ready: 'Developer mode on', notReady: 'Developer mode off',
         hint: 'turn on Developer mode in Apps → 12345 with this computer\'s IP, then restart the TV',
+    },
+    vidaa: {
+        title: 'Hisense TVs', ready: 'Found', notReady: 'Not ready', hint: 'turn the TV on',
     },
     webos: {
         title: 'LG TVs', ready: 'Dev mode on', notReady: 'Dev mode off',
@@ -39,7 +42,7 @@ const ipKey = (ip: string): number => ip.split('.').reduce((n, part) => n * 256 
     styleUrls: ['./scan-devices.component.scss'],
 })
 export class ScanDevicesComponent implements OnInit {
-    @Input({required: true}) platform!: Platform;
+    @Input({required: true}) platform!: Platform | 'vidaa';
     /** IPs already saved on this page, tagged "Saved" instead of offering Add. */
     @Input() saved: string[] = [];
 
@@ -49,7 +52,7 @@ export class ScanDevicesComponent implements OnInit {
 
     constructor(public modal: NgbActiveModal, private adb: AdbService) {}
 
-    static open(modals: NgbModal, platform: Platform, saved: string[]): Promise<ScannedTv> {
+    static open(modals: NgbModal, platform: Platform | 'vidaa', saved: string[]): Promise<ScannedTv> {
         const ref = modals.open(ScanDevicesComponent, {size: 'lg', centered: true, scrollable: true});
         Object.assign(ref.componentInstance as ScanDevicesComponent, {platform, saved});
         return ref.result;

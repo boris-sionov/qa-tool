@@ -47,15 +47,13 @@ $vidaa: #00A3A1;
 }
 
 .connect-panel {
-  max-width: 640px;
-  min-height: 0;
-  margin: 24px auto 0;
-}
-
-.connect-head {
   display: flex;
-  gap: 16px;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 640px;
+  margin: 16px auto 0;
+  text-align: center;
 }
 
 .code-input {

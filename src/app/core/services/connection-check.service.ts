@@ -8,6 +8,7 @@ import {RemoteCommandService} from './remote-command.service';
 import {SdbService} from './sdb.service';
 import {extractMessage} from '../utils/error.utils';
 import {Device} from '../../types';
+import {VidaaMqttSettings, VidaaService} from './vidaa.service';
 import {DeviceStatus} from '../../shared/components/device-list/device-list.component';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 
@@ -46,6 +47,7 @@ export class ConnectionCheckService {
         private commands: RemoteCommandService,
         private reach: ReachabilityService,
         private atv: AppleTvService,
+        private vidaaTv: VidaaService,
     ) {}
 
     private async portAnswers(ip: string, port: number): Promise<boolean> {
@@ -105,6 +107,21 @@ export class ConnectionCheckService {
             return ok(`${tv.name} answered Xcode's devicectl.`);
         } catch (e) {
             return notOk(`${tv.name} did not answer: ${extractMessage(e)}. Is the TV on (not asleep), on this network and still paired in Xcode?`);
+        }
+    }
+
+    /** Reads the app list over the saved pairing, which is what the Apps page does. */
+    async vidaa(dev: Target, settings: VidaaMqttSettings | null): Promise<ConnectionVerdict> {
+        if (!await this.portAnswers(dev.ip, dev.port)) {
+            return notOk(`No answer from ${dev.ip}:${dev.port} — is the TV on (not in standby), and on this network?`);
+        }
+        if (!settings) return notOk('The client certificate is not chosen on this computer. Use ⋯ → Certificate files.');
+        try {
+            const apps = await this.vidaaTv.mqttApps(settings.target, settings.mac);
+            return ok(`${dev.name} listed its ${apps.length} apps.`);
+        } catch (e) {
+            // The plugin's errors are `{reason, message}` objects.
+            return notOk((e as {message?: string}).message ?? extractMessage(e));
         }
     }
 

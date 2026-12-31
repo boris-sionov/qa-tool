@@ -16,4 +16,7 @@ permissions = [
   "allow-vidaa-mqtt-apps",
   "allow-vidaa-mqtt-launch",
   "allow-vidaa-screenshot",
+  "allow-vidaa-tv-pages",
+  "allow-vidaa-export",
+  "allow-vidaa-import",
 ]

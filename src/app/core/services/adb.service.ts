@@ -265,7 +265,7 @@ export interface LanDevice {
     /** Model year and the OS that year shipped with (`Tizen 8.0`, `webOS 25`). Samsung and LG only. */
     year: number | null;
     os: string | null;
-    platform: Platform;
+    platform: Platform | 'vidaa';
     ready: boolean;
     openPorts: number[];
 }

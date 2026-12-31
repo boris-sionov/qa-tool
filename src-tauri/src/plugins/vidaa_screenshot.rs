@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri_plugin_http::reqwest;
 use tokio::time::timeout;
@@ -51,19 +52,15 @@ async fn capture(socket: &str) -> Result<Vec<u8>, Error> {
     Err(fail("the TV closed the connection".to_owned()))
 }
 
-#[tauri::command]
-pub async fn vidaa_screenshot(host: String, path: String) -> Result<(), Error> {
-    let host = host.trim().to_owned();
-    if host.parse::<std::net::Ipv4Addr>().is_err() {
-        return Err(Error::new("The TV's IP address is not known. Pair the TV or connect DevKit."));
-    }
+/// The TV's own `/json/list`.
+async fn page_list(host: &str) -> Result<Value, Error> {
     let closed = || {
         Error::new(format!(
-            "The TV's debug port {PORT} does not answer. On the TV: DevKit → Advanced Features → Open DevTools, \
-             unplug the TV, plug it in again and open an app installed through DevKit."
+            "The TV's debug port {PORT} does not answer. On the TV: DevKit → Advanced Features → Open DevTools. \
+             The first time only, unplug the TV and plug it in again; then open an app installed through DevKit."
         ))
     };
-    let list: Value = reqwest::Client::new()
+    reqwest::Client::new()
         .get(format!("http://{host}:{PORT}/json/list"))
         .timeout(Duration::from_secs(5))
         .send()
@@ -71,8 +68,42 @@ pub async fn vidaa_screenshot(host: String, path: String) -> Result<(), Error> {
         .map_err(|_| closed())?
         .json()
         .await
-        .map_err(|_| closed())?;
-    let socket = page_socket(&list, &host)?;
+        .map_err(|_| closed())
+}
+
+/// A page open on the TV: its URL and the id DevTools knows it by.
+#[derive(Serialize)]
+pub struct TvPage {
+    id: String,
+    url: String,
+}
+
+fn pages(list: &Value) -> Vec<TvPage> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|page| page["type"] == "page")
+        .filter_map(|page| {
+            let id = page["id"].as_str()?;
+            // It goes into a URL this computer opens.
+            let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            plain.then(|| TvPage { id: id.to_owned(), url: page["url"].as_str().unwrap_or_default().to_owned() })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn vidaa_tv_pages(host: std::net::Ipv4Addr) -> Result<Vec<TvPage>, Error> {
+    Ok(pages(&page_list(&host.to_string()).await?))
+}
+
+#[tauri::command]
+pub async fn vidaa_screenshot(host: String, path: String) -> Result<(), Error> {
+    let host = host.trim().to_owned();
+    if host.parse::<std::net::Ipv4Addr>().is_err() {
+        return Err(Error::new("The TV's IP address is not known. Pair the TV or connect DevKit."));
+    }
+    let socket = page_socket(&page_list(&host).await?, &host)?;
     let picture = timeout(Duration::from_secs(20), capture(&socket)).await.map_err(|_| Error::Timeout)??;
     std::fs::write(&path, picture).map_err(|e| Error::new(format!("Could not save {path}: {e}")))
 }

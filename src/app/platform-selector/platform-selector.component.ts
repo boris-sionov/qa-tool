@@ -10,13 +10,14 @@ import {TizenStateService, tizenSerial} from '../tizen/tizen-state.service';
 import {PhoneStateService} from '../android-phone/phone-state.service';
 import {AppleTvStateService} from '../apple-tv/apple-tv-state.service';
 import {atvLabel} from '../apple-tv/apple-tv.service';
+import {VidaaStateService} from '../vidaa/vidaa-state.service';
 import {DeviceManagerService} from '../core/services/device-manager.service';
 import {ReachabilityService} from '../core/services/reachability.service';
 import {PickerDevice} from '../shared/components/device-picker/picker-device';
 import {DeviceStatus} from '../shared/components/device-list/device-list.component';
 import {AVAILABLE_PLATFORMS, PlatformId, PlatformInfo} from '../shared/platforms';
 
-type Icon = 'apps' | 'info' | 'tv' | 'plug' | 'usb';
+type Icon = 'apps' | 'info' | 'tv' | 'usb';
 
 interface Action {
     label: string;
@@ -41,11 +42,7 @@ const STAGES: Record<PlatformId, Stage> = {
     'android-tv': {primary: open, actions: [manage, {label: 'Device info', hint: 'Model, build, storage', icon: 'info', path: 'info'}]},
     lg: {primary: open, actions: [manage, {label: 'Device info', hint: 'webOS, model, year', icon: 'info', path: 'info'}]},
     tizen: {primary: open, actions: [manage, {label: 'Device info', hint: 'Tizen, model, year', icon: 'info', path: 'info'}]},
-    vidaa: {
-        primary: {label: 'Connect to a TV', icon: 'plug'},
-        actions: [{label: 'Device info', hint: 'TV info and DevKit log', icon: 'info', path: 'info'}],
-        note: 'VIDAA connects per session with the 6-character code DevKit shows, so there is no saved device list.',
-    },
+    vidaa: {primary: open, actions: [manage, {label: 'Device info', hint: 'TV info and DevKit log', icon: 'info', path: 'info'}]},
     'android-phone': {
         primary: open,
         actions: [
@@ -80,7 +77,7 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
     constructor(private router: Router, private updates: UpdateService,
                 private adb: AdbStateService, private tizen: TizenStateService,
                 private phones: PhoneStateService, private appleTvs: AppleTvStateService, private lg: DeviceManagerService,
-                private reach: ReachabilityService) {
+                private reach: ReachabilityService, private vidaa: VidaaStateService) {
     }
 
     ngOnInit(): void {
@@ -100,7 +97,7 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
         this.loadDevices();
     }
 
-    /** Saved devices of the current platform. Android TV, Samsung and LG keep a list the home page can read, Apple TV lists what Xcode has paired; phones are plugged in, not saved. */
+    /** Saved devices of the current platform. Android TV, Samsung, LG and VIDAA keep a list the home page can read, Apple TV lists what Xcode has paired; phones are plugged in, not saved. */
     devices: PickerDevice[] | null = null;
     /** The dot of each saved device: whether its port answers. */
     statuses: Record<string, DeviceStatus> = {};
@@ -116,6 +113,9 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
                 break;
             case 'tizen':
                 this.show(this.tizen.getSavedDevices().map(d => ({key: tizenSerial(d), name: d.name, address: d.ip, port: d.port})));
+                break;
+            case 'vidaa':
+                this.show(this.vidaa.getSavedDevices().map(d => ({key: d.ip, name: d.name, address: d.ip, port: d.port})));
                 break;
             case 'lg':
                 this.liveSub = this.lg.pickerDevices$.subscribe(list => this.show(list));
@@ -153,6 +153,7 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
             case 'android-tv': this.adb.select(null); break;
             case 'tizen': this.tizen.select(null); break;
             case 'lg': this.lg.select(null); break;
+            case 'vidaa': this.vidaa.select(null); break;
             case 'android-phone': this.phones.select(null); break;
             case 'apple-tv': this.appleTvs.select(null); break;
         }
@@ -165,6 +166,7 @@ export class PlatformSelectorComponent implements OnInit, OnDestroy {
             case 'android-tv': this.adb.select(this.adb.getSavedDevices().find(d => deviceSerial(d) === key) ?? null); break;
             case 'tizen': this.tizen.select(this.tizen.getSavedDevices().find(d => tizenSerial(d) === key) ?? null); break;
             case 'lg': this.lg.select(key); break;
+            case 'vidaa': this.vidaa.select(this.vidaa.getSavedDevices().find(d => d.ip === key) ?? null); break;
             case 'apple-tv': this.appleTvs.select(key); break;
         }
         this.open('apps');

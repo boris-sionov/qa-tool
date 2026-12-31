@@ -21,3 +21,4 @@ pub mod vidaa;
 pub mod vidaa_devtools;
 pub mod vidaa_mqtt;
 pub mod vidaa_screenshot;
+pub mod vidaa_file;

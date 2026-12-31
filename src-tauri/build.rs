@@ -53,6 +53,9 @@ fn main() {
                     "vidaa_mqtt_apps",
                     "vidaa_mqtt_launch",
                     "vidaa_screenshot",
+                    "vidaa_tv_pages",
+                    "vidaa_export",
+                    "vidaa_import",
                 ]),
             )
             .plugin(
@@ -100,6 +103,7 @@ fn main() {
                     "tailscale_state",
                     "lan_scan",
                     "port_probe",
+                    "lan_mac",
                     "local_ip",
                     "confluence_token_saved",
                     "confluence_save_token",

@@ -477,6 +477,9 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::vidaa_mqtt::vidaa_mqtt_apps,
             super::vidaa_mqtt::vidaa_mqtt_launch,
             super::vidaa_screenshot::vidaa_screenshot,
+            super::vidaa_screenshot::vidaa_tv_pages,
+            super::vidaa_file::vidaa_export,
+            super::vidaa_file::vidaa_import,
         ])
         .setup(|app, _api| {
             app.manage(VidaaState::default());

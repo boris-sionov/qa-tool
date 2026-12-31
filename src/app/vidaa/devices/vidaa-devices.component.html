@@ -1,0 +1,23 @@
+<div class="devices-page">
+  <app-manage-header title="Hisense VIDAA Devices" [busy]="busyBtn" (action)="act($event)"
+                     [subtitle]="devices.length + (devices.length === 1 ? ' device saved' : ' devices saved')"
+                     [menu]="[
+                       {key: 'export', label: 'Export connection', icon: 'bi-box-arrow-up', title: 'Save the TVs, certificate and pairings to a file'},
+                       {key: 'import', label: 'Import connection', icon: 'bi-box-arrow-in-down', title: 'Open a connection file: no wizard, no PIN'},
+                       {key: 'certificate', label: 'Certificate files', icon: 'bi-shield-lock'},
+                       {key: 'remove-all', label: 'Delete all', icon: 'bi-trash', danger: true, disabled: devices.length === 0}
+                     ]"></app-manage-header>
+
+  @if (devices.length === 0) {
+    <app-empty-state (add)="openAddWizard()"></app-empty-state>
+    <button class="btn btn-ghost mx-auto d-block" type="button" (click)="act('import')">
+      <i class="bi bi-box-arrow-in-down"></i> Import a connection file
+    </button>
+  } @else {
+    <app-device-list [devices]="devices" [selected]="selectedSerial" [busy]="busyBtn"
+                     (pick)="openDevice($any($event))" (edit)="editDevice($any($event))"
+                     (check)="act('check-one:' + $event.ip, $any($event))"
+                     (pair)="act('pair-one:' + $event.ip, $any($event))"
+                     (remove)="act('remove-one:' + $event.ip, $any($event))"></app-device-list>
+  }
+</div>

@@ -33,19 +33,17 @@ export interface VidaaTvApp {
     httpIcon?: string;
 }
 
-/** Only the paths are kept; the certificate and key stay where QA put them. */
-export const MQTT_KEYS = {
-    host: 'smart-tv-qa-vidaa-mqtt-host',
-    mac: 'smart-tv-qa-vidaa-mqtt-mac',
-    cert: 'smart-tv-qa-vidaa-mqtt-cert',
-    key: 'smart-tv-qa-vidaa-mqtt-key',
-};
+export interface VidaaMqttSettings {
+    target: VidaaMqttTarget;
+    /** Names the TV's saved pairing. */
+    mac: string;
+}
 
-/** What the MQTT card saved, or `null` while something is missing. */
-export function mqttSettings(): {target: VidaaMqttTarget; mac: string} | null {
-    const [host, mac, certPath, keyPath] = [MQTT_KEYS.host, MQTT_KEYS.mac, MQTT_KEYS.cert, MQTT_KEYS.key]
-        .map(key => localStorage.getItem(key) ?? '');
-    return host && mac && certPath && keyPath ? {target: {host, certPath, keyPath}, mac} : null;
+/** A TV as a connection file holds it. */
+export interface VidaaFileTv {
+    name: string;
+    ip: string;
+    mac: string;
 }
 
 /** TV_INFO as DevKit pushes it: "VIDAA Version", "Model", "LAN IP", "Support Background Running", … */
@@ -163,11 +161,29 @@ export class VidaaService {
         return invoke<VidaaTvApp[]>('plugin:vidaa|vidaa_mqtt_apps', {target, mac});
     }
 
-    async mqttLaunch({appId, name, url}: VidaaTvApp): Promise<void> {
-        const settings = mqttSettings();
-        if (!settings) throw new Error('Pair the TV on the Info tab first.');
+    async mqttLaunch(settings: VidaaMqttSettings, {appId, name, url}: VidaaTvApp): Promise<void> {
         vidaaLog(`MQTT launch ${appId}`);
         await invoke('plugin:vidaa|vidaa_mqtt_launch', {...settings, tvApp: {appId, name, url}});
+    }
+
+    /** The MAC behind an address that was just talked to, or `null`. */
+    async lanMac(ip: string): Promise<string | null> {
+        return invoke<string | null>('plugin:adb-manager|lan_mac', {ip});
+    }
+
+    /** Pages open on the TV's own DevTools port; throws when the port is closed. */
+    async tvPages(host: string): Promise<{id: string; url: string}[]> {
+        return invoke('plugin:vidaa|vidaa_tv_pages', {host});
+    }
+
+    async exportConnection(path: string, certPath: string, keyPath: string, tvs: VidaaFileTv[]): Promise<void> {
+        vidaaLog('export connection');
+        await invoke('plugin:vidaa|vidaa_export', {path, certPath, keyPath, tvs});
+    }
+
+    async importConnection(path: string): Promise<{certPath: string; keyPath: string; tvs: VidaaFileTv[]}> {
+        vidaaLog('import connection');
+        return invoke('plugin:vidaa|vidaa_import', {path});
     }
 
     /** Saves a JPEG of the app on screen to Downloads and resolves with its path. */

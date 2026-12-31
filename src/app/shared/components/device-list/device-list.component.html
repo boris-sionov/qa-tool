@@ -14,6 +14,11 @@
           @if (busy === 'check-one:' + dev.ip) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-activity"></i> }
         </button>
         }
+        @if (pair.observed) {
+        <button type="button" class="row-btn" title="Pair with a PIN" [disabled]="!!busy" (click)="pair.emit(dev)">
+          @if (busy === 'pair-one:' + dev.ip) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-123"></i> }
+        </button>
+        }
         @if (disconnect.observed) {
         <button type="button" class="row-btn" [title]="disconnectTitle" [disabled]="!!busy" (click)="disconnect.emit(dev)">
           @if (busy === 'disconnect-one:' + dev.ip) { <app-spinner size="sm" tone="inherit"></app-spinner> } @else { <i class="bi bi-plug"></i> }

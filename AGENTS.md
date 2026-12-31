@@ -358,8 +358,8 @@ transparent), used by the home page and beside every platform shell (Android TV,
 VIDAA, Android Phone). A Home tile heads the rail (it opens `/`); a shell passes `active` and `compact` (smaller tiles).
 
 The home page (`platform-selector/`) opens on an overview — what the tool does, in four lines, and the
-platform logos to start from (five, six on a Mac) — and shows the picked platform on a stage: big logo with a glow, **Choose a device** (VIDAA: *Connect to a TV*), **Manage devices**, **Device info**, and the
-saved devices of Android TV, Samsung and LG, or the Apple TVs paired in Xcode (devicectl is asked when the stage opens; the dot is its `connected`). Phones are plugged in, not saved; VIDAA has none. **Choose
+platform logos to start from (five, six on a Mac) — and shows the picked platform on a stage: big logo with a glow, **Choose a device**, **Manage devices**, **Device info**, and the
+saved devices of Android TV, Samsung, LG and VIDAA, or the Apple TVs paired in Xcode (devicectl is asked when the stage opens; the dot is its `connected`). Phones are plugged in, not saved. **Choose
 a device** clears that platform's selection and opens its Apps page, which shows the device list — it
 never opens a device. A saved device on the stage is a button: it picks that device and opens its Apps.
 Each row carries a status dot (see Device Picker).
@@ -1566,27 +1566,47 @@ open questions are in [VIDAA (Hisense) — Implementation Plan](#vidaa-hisense--
   - Verified on our U9 set on 2026-10-06: live Console (FreeTV logs and uncaught errors with
     stacks), Network (160 requests, including `live.livx` segments) and Elements.
 
+#### Saved TVs And The Add Wizard
+
+VIDAA works like the other platforms: saved TVs (`VidaaStateService`, `localStorage`
+`smart-tv-qa-vidaa-devices`: name, ip, port 36669, mac), a Manage page (`vidaa/devices/`), the device picker
+on Apps and Info, Scan devices (36669 open; name from the UPnP descriptor on `:18400`), Check connection
+(reads the app list), **Pair with a PIN** on a saved TV's row (every pairing uses a new client id) and saved TVs on the Home stage. Nothing is selected until QA picks.
+
+The wizard (`vidaa/wizard/`): prepare the TV → **DevKit code** (6 characters; fills the IP; can be skipped)
+→ name and IP (MAC from the ARP table, `lan_mac`; typed only when
+that fails) → client certificate and key (once per computer, paths only; checked with `vidaa_mqtt_check`) →
+PIN (always asked for; when a saved token for that MAC still works, **Keep the saved pairing** skips it).
+
+**The DevKit code stays per session** and cannot be saved. After a restart the Apps page asks for it again, only for
+Install, Kill and Remove, and "Connect once with a DevKit code" works without certificate files.
+
+**Connection file** (Manage → ⋯ → Export / Import, `plugins/vidaa_file.rs`): the saved TVs, the certificate,
+the private key and each TV's token in one JSON, written owner-only. Import copies the certificate into the
+app data folder, so no wizard and no PIN. It holds secrets: never commit it. **Not tried:** a token used from a
+second computer, and what happens to the other copy when one renews it.
+
 #### Local MQTT Link (all installed apps)
 
-Plan: `docs/vidaa-all-apps-plan.md`. **Phases 1 to 4 are written** (`plugins/vidaa_mqtt.rs`, on the `vidaa`
-plugin; UI `vidaa/mqtt/`, a card on the VIDAA **Info** tab). `vidaa_mqtt_pair_start` makes the TV show its
-PIN, `vidaa_mqtt_pair_pin` trades it for tokens, `vidaa_mqtt_apps` logs in with the token (renewing it a day
-ahead) and returns `applist`; `vidaa_mqtt_check` only connects. Tokens: app data `vidaa-mqtt/token-<MAC>.json`,
-mode 0600. TLS with the client certificate (PEM, unencrypted key), no server verification; only the paths are
-saved (`localStorage` `smart-tv-qa-vidaa-mqtt-*`); never commit the files.
-The connect check passed on a real TV (43E70QEVS, 2026-12-31). Pairing and the app list
-(48 apps) passed on that TV. **Launch over MQTT is checked only against a fake broker.** The Apps tab
-lists and launches with the pairing alone (no code); Kill, Remove, Install and Inspect
-need DevKit. It merges DevKit's list with `applist` by id (`vidaa/merge-apps.ts`); store rows get
-Launch and Kill, no Inspect, and Remove where
-`isunInstalled` is true: DevKit `UNINSTALL_APP` with the store `appId`, its answer ignored, success only
-when `applist` no longer has it (`listWithout`). Removal from the app worked on that TV (2026-12-31). Tests: `live_mqtt` (`VIDAA_IP`, `VIDAA_CERT_FILE`,
+Plan: `docs/vidaa-all-apps-plan.md` (`plugins/vidaa_mqtt.rs`, on the `vidaa` plugin). `vidaa_mqtt_pair_start`
+makes the TV show its PIN, `vidaa_mqtt_pair_pin` trades it for tokens, `vidaa_mqtt_apps` logs in with the token
+(renewing it a day ahead) and returns `applist`; `vidaa_mqtt_check` only connects. Tokens: app data
+`vidaa-mqtt/token-<MAC>.json`, mode 0600. TLS with the client certificate (PEM, unencrypted key), no server
+verification; never commit the files. The connect check, pairing and the app list passed on a real TV
+(43E70QEVS, 2026-12-31). **Launch over MQTT is checked only against a fake broker.** Kill, Remove and Install
+need DevKit. The Apps page merges DevKit's list with `applist` by id (`vidaa/merge-apps.ts`); store rows get
+Remove where `isunInstalled` is true: DevKit `UNINSTALL_APP` with the store `appId`, its answer ignored, success
+only when `applist` no longer has it (`listWithout`). Tests: `live_mqtt` (`VIDAA_IP`, `VIDAA_CERT_FILE`,
 `VIDAA_KEY_FILE`) and `live_pair` (a broker on `127.0.0.1:36669` that accepts PIN 1234), both `--ignored`.
 
 ### TV DevTools On 9226 Is Open (2026-12-31)
 
 This replaces the "closed" findings elsewhere in this file. After **Open DevTools** (DevKit / Developer app →
-Advanced Features) port 9226 answers on our 43E70QEVS (Chrome 111). `/json/list` shows DevKit-installed apps
+Advanced Features) port 9226 answers on our 43E70QEVS (Chrome 111). The TV has to be unplugged only the first
+time; while the button reads Close DevTools the port is open.
+**Inspect** on a DevKit-installed row opens the TV's own inspector
+(`http://<tv>:9226/devtools/inspector.html?ws=…`, pages from `vidaa_tv_pages`), starting the app first; with the
+port closed, a FreeTV build falls back to the proxy described above. **Not yet tried from the app.** `/json/list` shows DevKit-installed apps
 (FreeTV PreProd), not store apps (YouTube gave no target). `Page.captureScreenshot` returns a real 1920x1080
 PNG in about 1.2 s; where the page draws nothing (the video plane) it is transparent. **Screenshot** on the VIDAA Apps toolbar (`vidaa_screenshot`,
 `plugins/vidaa_screenshot.rs`) saves a JPEG to Downloads (a PNG is transparent

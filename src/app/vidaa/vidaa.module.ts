@@ -8,7 +8,10 @@ import {PlatformRailComponent} from '../shared/components/platform-rail/platform
 import {SharedModule} from '../shared/shared.module';
 import {VidaaAppsComponent} from './apps/vidaa-apps.component';
 import {VidaaInfoComponent} from './info/vidaa-info.component';
-import {VidaaMqttComponent} from './mqtt/vidaa-mqtt.component';
+import {DeviceListComponent} from '../shared/components/device-list/device-list.component';
+import {ManageHeaderComponent} from '../shared/components/manage-header/manage-header.component';
+import {VidaaDevicesComponent} from './devices/vidaa-devices.component';
+import {VidaaWizardComponent} from './wizard/vidaa-wizard.component';
 import {VidaaComponent} from './vidaa.component';
 
 const routes: Routes = [
@@ -18,15 +21,18 @@ const routes: Routes = [
         children: [
             {path: 'apps', component: VidaaAppsComponent},
             {path: 'info', component: VidaaInfoComponent},
+            {path: 'devices', component: VidaaDevicesComponent},
             {path: '', redirectTo: 'apps', pathMatch: 'full'},
         ],
     },
 ];
 
 @NgModule({
-    declarations: [VidaaComponent, VidaaAppsComponent, VidaaInfoComponent, VidaaMqttComponent],
+    declarations: [VidaaComponent, VidaaAppsComponent, VidaaInfoComponent, VidaaDevicesComponent, VidaaWizardComponent],
     imports: [
         PlatformRailComponent,
+        DeviceListComponent,
+        ManageHeaderComponent,
         CommonModule,
         FormsModule,
         SharedModule,

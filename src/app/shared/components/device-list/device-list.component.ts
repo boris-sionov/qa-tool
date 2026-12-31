@@ -42,6 +42,8 @@ export class DeviceListComponent implements OnChanges {
     @Output() pick = new EventEmitter<ListedDevice>();
     @Output() edit = new EventEmitter<ListedDevice>();
     @Output() check = new EventEmitter<ListedDevice>();
+    /** VIDAA: make the TV show a pairing PIN again. */
+    @Output() pair = new EventEmitter<ListedDevice>();
     @Output() disconnect = new EventEmitter<ListedDevice>();
     @Output() remove = new EventEmitter<ListedDevice>();
 

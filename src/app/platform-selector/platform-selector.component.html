@@ -12,11 +12,8 @@
 
       <div class="info">
         <div class="actions">
-          <button class="action primary" type="button" (click)="current.id === 'vidaa' ? open('apps') : chooseDevice()">
-            @switch (stage.primary.icon) {
-              @case ('plug') { <svg viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M7 8h10v3a5 5 0 0 1-10 0zM12 16v6"/></svg> }
-              @default { <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg> }
-            }
+          <button class="action primary" type="button" (click)="chooseDevice()">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
             {{ stage.primary.label }}
           </button>
           @for (a of stage.actions; track a.path) {

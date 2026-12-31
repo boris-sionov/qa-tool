@@ -15,8 +15,8 @@ use super::no_window::NoWindow;
 use crate::error::Error;
 
 /// 5555 ADB · 3000/3001 LG SSAP, 9922 LG dev-mode SSH · 8001/8002 Samsung remote API,
-/// 26101 SDB · 8008 Google Cast, which most TVs answer with their name.
-const PORTS: [u16; 8] = [5555, 3000, 3001, 9922, 8001, 8002, 26101, 8008];
+/// 26101 SDB · 36669 VIDAA MQTT · 8008 Google Cast, which most TVs answer with their name.
+const PORTS: [u16; 9] = [5555, 3000, 3001, 9922, 8001, 8002, 26101, 36669, 8008];
 const TIMEOUT: Duration = Duration::from_millis(400);
 const SLOW_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -33,7 +33,7 @@ pub struct LanDevice {
     year: Option<u16>,
     /// `Tizen 8.0` / `webOS 24`, by model year — not read from the TV. Samsung and LG only.
     os: Option<String>,
-    /// `android-tv`, `webos` or `tizen`, as `Platform` names them in the frontend.
+    /// `android-tv`, `webos`, `tizen` or `vidaa`, as the frontend names them.
     platform: &'static str,
     /// The port the tool connects through is open: ADB, LG dev mode, SDB.
     ready: bool,
@@ -50,6 +50,8 @@ fn platform(ports: &[u16]) -> Option<(&'static str, bool)> {
         Some(("webos", has(9922)))
     } else if (has(8001) && has(8002)) || has(26101) {
         Some(("tizen", has(26101)))
+    } else if has(36669) {
+        Some(("vidaa", true))
     } else {
         None
     }
@@ -85,6 +87,9 @@ async fn describe(d: &LanDevice, lg: &HashMap<Ipv4Addr, LgInfo>) -> (Option<Stri
             return (Some(info.name.clone()), Some(info.model.clone()), lg_year(&info.model));
         }
     }
+    if d.platform == "vidaa" {
+        return (vidaa_name(ip).await, None, None);
+    }
     if d.open_ports.contains(&8001) {
         let device = samsung_device_info(ip).await;
         if let Some(name) = device.as_ref().and_then(|d| d["name"].as_str()).filter(|n| !n.is_empty()) {
@@ -101,6 +106,36 @@ async fn describe(d: &LanDevice, lg: &HashMap<Ipv4Addr, LgInfo>) -> (Option<Stri
         return (name.map(clean_lg_name), None, None);
     }
     (None, None, None)
+}
+
+/// The name in a Hisense TV's UPnP description; the factory default is just `Smart TV`.
+async fn vidaa_name(ip: &str) -> Option<String> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().ok()?;
+    let url = format!("http://{ip}:18400/MediaServer/rendererdevicedesc.xml");
+    let xml = client.get(url).send().await.ok()?.text().await.ok()?;
+    let re = Regex::new(r"<friendlyName>([^<]+)</friendlyName>").unwrap();
+    re.captures(&xml).map(|c| c[1].trim().to_owned())
+}
+
+/// The MAC this computer's ARP table holds for `ip`; the address must have been talked to just now.
+#[tauri::command]
+pub(crate) async fn lan_mac(ip: Ipv4Addr) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let args: &[&str] = if cfg!(windows) { &["-a"] } else { &["-an"] };
+        let output = std::process::Command::new("arp").args(args).no_window().output().ok()?;
+        mac_of(&String::from_utf8_lossy(&output.stdout), ip)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// `AA:BB:…`, two digits a byte: macOS prints `a:b:…`.
+fn mac_of(arp: &str, ip: Ipv4Addr) -> Option<String> {
+    let re = Regex::new(r"(\d{1,3}(?:\.\d{1,3}){3})\D+?([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})").unwrap();
+    let found = arp.lines().filter_map(|line| re.captures(line)).find(|c| c[1].parse() == Ok(ip))?;
+    let bytes: Vec<String> = found[2].split([':', '-']).map(|b| format!("{b:0>2}").to_uppercase()).collect();
+    Some(bytes.join(":")).filter(|mac| mac != "FF:FF:FF:FF:FF:FF")
 }
 
 /// What a Samsung TV says about itself at `:8001/api/v2/` (no pairing, no Developer mode): the
@@ -473,6 +508,16 @@ mod lan_pick_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mac_of_one_address_is_padded_to_two_digits() {
+        let arp = "? (192.168.1.50) at 1:2:3:4:5:6 on en0\n? (192.168.1.5) at a4:d0:82:76:86:c4 on en0\n  192.168.1.7   a4-5e-60-01-02-03  dynamic\n";
+        let mac = |ip: &str| mac_of(arp, ip.parse().unwrap());
+        assert_eq!(mac("192.168.1.5").as_deref(), Some("A4:D0:82:76:86:C4"));
+        assert_eq!(mac("192.168.1.50").as_deref(), Some("01:02:03:04:05:06"));
+        assert_eq!(mac("192.168.1.7").as_deref(), Some("A4:5E:60:01:02:03"));
+        assert_eq!(mac("192.168.1.9"), None);
+    }
 
     #[test]
     fn tells_platforms_apart_by_port() {

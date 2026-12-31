@@ -276,7 +276,7 @@ impl Link {
 
 /// What is kept per TV, in the app data folder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-struct TokenRecord {
+pub(super) struct TokenRecord {
     client_id: String,
     username: String,
     access_token: String,
@@ -310,7 +310,7 @@ fn issued_record(client_id: &str, username: &str, old: Option<&TokenRecord>, rep
 }
 
 /// One file per TV, named by its MAC so a new DHCP address keeps the pairing.
-fn token_file(dir: &Path, mac: &str) -> Result<PathBuf, Error> {
+pub(super) fn token_file(dir: &Path, mac: &str) -> Result<PathBuf, Error> {
     let hex: String = mac.chars().filter(|c| !matches!(c, ':' | '-' | ' ')).collect();
     if hex.len() != 12 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::new("Enter the TV's MAC address, for example AA:BB:CC:DD:EE:FF."));
@@ -318,7 +318,7 @@ fn token_file(dir: &Path, mac: &str) -> Result<PathBuf, Error> {
     Ok(dir.join(format!("token-{}.json", hex.to_uppercase())))
 }
 
-fn load_token(file: &Path) -> Result<TokenRecord, Error> {
+pub(super) fn load_token(file: &Path) -> Result<TokenRecord, Error> {
     std::fs::read(file)
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok())
@@ -326,7 +326,7 @@ fn load_token(file: &Path) -> Result<TokenRecord, Error> {
 }
 
 /// Readable by the owner only.
-fn save_token(file: &Path, record: &TokenRecord) -> Result<(), Error> {
+pub(super) fn save_token(file: &Path, record: &TokenRecord) -> Result<(), Error> {
     use std::io::Write;
     let fail = |e: std::io::Error| Error::new(format!("Could not save the pairing: {e}"));
     let dir = file.parent().ok_or_else(|| Error::new("Could not save the pairing."))?;
@@ -353,14 +353,9 @@ struct Pairing {
 
 /// Opens the connection that makes the TV show its PIN.
 async fn start_pairing(target: &Target, file: PathBuf) -> Result<Pairing, Error> {
-    // Reuse the id this TV already knows from an earlier pairing.
-    let client_id = load_token(&file).ok().map(|r| r.client_id);
-    let mac_like = client_id
-        .as_deref()
-        .and_then(|id| id.split('$').next())
-        .map(str::to_owned)
-        .unwrap_or_else(random_id);
-    let login = credentials(&mac_like, now());
+    // A new id every time: the TV may show no PIN to one it already knows. The saved token stays
+    // until this pairing succeeds.
+    let login = credentials(&random_id(), now());
     let link = Link::open(target, &login.client_id, &login.username, &login.password)
         .await
         .map_err(|e| e.map_or_else(|own| own, |tv| connect_error(&target.host, tv)))?;

@@ -4,13 +4,19 @@ import {Component, OnDestroy, OnInit} from '@angular/core';
 import {NgbModal} from '@ng-bootstrap/ng-bootstrap';
 import {Subscription} from 'rxjs';
 import {open as openUrl} from '@tauri-apps/plugin-shell';
-import {errorMessage, mqttSettings, VidaaApp, VidaaResolution, VidaaService, VidaaState, VidaaTvApp} from '../../core/services/vidaa.service';
+import {errorMessage, VidaaApp, VidaaResolution, VidaaService, VidaaState, VidaaTvApp} from '../../core/services/vidaa.service';
 import {MessageDialogComponent} from '../../shared/components/message-dialog/message-dialog.component';
 import {appEnvironment} from '../../shared/known-apps';
 import {isDevInstall, listWithout, mergeApps, VidaaRow} from '../merge-apps';
 import {DEVTOOLS_PORTS, devtoolsLauncher, devtoolsUpstream, launcherTarget, presetForUrl, VIDAA_PRESETS} from '../vidaa-presets';
 import {BRAND} from '../../shared/brand';
+import {PickerDevice} from '../../shared/components/device-picker/picker-device';
+import {VidaaDevice, VidaaStateService} from '../vidaa-state.service';
+import {addVidaa, scanAndAddVidaa} from '../wizard/scan-add';
 import {InstallSource} from '../../shared/components/install-menu/install-menu.component';
+
+/** An app's address without the route it is on inside itself. */
+const pageUrl = (url: string): string => (launcherTarget(url) ?? url).split(/[?#]/)[0];
 
 @Component({
     selector: 'app-vidaa-apps',
@@ -47,27 +53,80 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
     tvAppsError: string | null = null;
     devOnly = false;
     tvAppsLoading = false;
-    /** The DevKit state the TV list was last read in; `null` before the first read. */
-    private tvAppsFor: boolean | null = null;
+    /** The TV and DevKit state the list was last read in. */
+    private tvAppsFor = '';
+    /** The picked TV; `null` shows the picker. */
+    device: VidaaDevice | null = null;
+    pickerDevices: PickerDevice[] = [];
+    /** A DevKit code session with no saved TV: the list is DevKit's alone. */
+    devkitOnly = false;
+    /** The picker's "connect with a code" form is open. */
+    showCode = false;
+    private deviceSub?: Subscription;
 
-    constructor(private vidaa: VidaaService, private modalService: NgbModal) {}
+    constructor(private vidaa: VidaaService, private modalService: NgbModal, private saved: VidaaStateService) {}
 
     ngOnInit(): void {
+        this.redrawPicker();
+        this.deviceSub = this.saved.selected$.subscribe(device => {
+            this.device = device;
+            this.devkitOnly = !device && !!this.state?.connected;
+            if (this.state) this.sync();
+        });
         this.sub = this.vidaa.state$.subscribe(s => {
+            const first = !this.state;
             this.state = s;
+            if (first) this.devkitOnly = !this.device && s.connected;
             if (s.connected) this.startProxiesFor(s.apps);
-            // Read on opening the page, and again when DevKit comes or goes. Once DevKit is on,
-            // wait for TV_INFO: it says whether the saved pairing is for this TV.
-            if (this.tvAppsFor !== s.connected && (!s.connected || s.tvInfo)) {
-                this.tvAppsFor = s.connected;
-                void this.loadTvApps();
-            }
+            this.sync();
         });
         this.vidaa.refresh().catch(() => undefined);
     }
 
+    /** DevKit is connected, and to the TV on screen. */
+    get devkit(): boolean {
+        if (!this.state.connected) return false;
+        if (!this.device) return this.devkitOnly;
+        return this.state.tvInfo?.['LAN IP'] === this.device.ip;
+    }
+
+    /** DevKit is connected to some other TV than the picked one. */
+    get devkitElsewhere(): string | null {
+        const ip = this.state.connected ? this.state.tvInfo?.['LAN IP'] : undefined;
+        return this.device && ip && ip !== this.device.ip ? ip : null;
+    }
+
+    /** Re-reads the TV's list when the picked TV changes, or DevKit comes or goes. */
+    private sync(): void {
+        const key = this.device ? `${this.device.ip} ${this.devkit}` : '';
+        if (key === this.tvAppsFor) return;
+        this.tvAppsFor = key;
+        void this.loadTvApps();
+    }
+
+    pick(ip: string): void {
+        this.saved.select(this.saved.getSavedDevices().find(d => d.ip === ip) ?? null);
+    }
+
+    back(): void {
+        this.devkitOnly = false;
+        this.saved.select(null);
+        this.redrawPicker();
+    }
+
+    addTv(scan = false): void {
+        const ips = this.saved.getSavedDevices().map(d => d.ip);
+        void (scan ? scanAndAddVidaa(this.modalService, ips) : addVidaa(this.modalService)).then(() => this.redrawPicker());
+    }
+
+    private redrawPicker(): void {
+        this.pickerDevices = this.saved.getSavedDevices()
+            .map(d => ({key: d.ip, name: d.name, address: d.ip, port: d.port, lastConnected: d.lastConnected}));
+    }
+
     ngOnDestroy(): void {
         this.sub?.unsubscribe();
+        this.deviceSub?.unsubscribe();
     }
 
     search = '';
@@ -83,39 +142,39 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
     }
 
     private async loadTvApps(): Promise<void> {
-        const settings = mqttSettings();
+        const device = this.device;
+        this.tvApps = [];
         this.tvAppsError = null;
-        if (!settings) return;
-        // The saved pairing may belong to another TV than the one DevKit is on.
-        const tvIp = this.state.connected ? this.state.tvInfo?.['LAN IP'] : undefined;
-        if (tvIp && tvIp !== settings.target.host) {
-            this.tvApps = [];
-            this.tvAppsError = `The local connection is set up for ${settings.target.host}, not this TV. Pair it on the Info tab to see every app.`;
+        if (!device) {
+            this.tvAppsLoading = false;
+            return;
+        }
+        const settings = this.saved.mqttSettings(device);
+        if (!settings) {
+            this.tvAppsError = 'The client certificate is not chosen on this computer. Choose it under Manage → ⋯ → Certificate files.';
             return;
         }
         this.tvAppsLoading = true;
         try {
-            this.tvApps = await this.vidaa.mqttApps(settings.target, settings.mac);
+            const apps = await this.vidaa.mqttApps(settings.target, settings.mac);
+            // QA may have moved to another TV while this one answered.
+            if (this.device?.ip !== device.ip) return;
+            this.tvApps = apps;
+            this.saved.touch(device);
         } catch (e) {
-            this.tvApps = [];
-            this.tvAppsError = `The TV's full app list could not be read. ${errorMessage(e)}`;
-        } finally {
-            this.tvAppsLoading = false;
+            if (this.device?.ip !== device.ip) return;
+            this.tvAppsError = `The TV's app list could not be read. ${errorMessage(e)}`;
         }
+        this.tvAppsLoading = false;
     }
 
     get apps(): VidaaRow[] {
-        return mergeApps(this.state.apps, this.tvApps, this.state.connected);
+        return mergeApps(this.devkit ? this.state.apps : [], this.tvApps, this.devkit);
     }
 
-    /** The TV's address, when the list comes from the saved pairing alone. */
-    get localHost(): string | null {
-        return !this.state.connected && this.tvApps.length ? mqttSettings()?.target.host ?? null : null;
-    }
-
-    /** Where a screenshot would come from: the DevKit TV, else the paired one. */
+    /** The TV on screen, for the screenshot and DevTools. */
     get screenHost(): string | null {
-        return (this.state.connected ? this.state.tvInfo?.['LAN IP'] : mqttSettings()?.target.host) || null;
+        return this.device?.ip ?? (this.devkit ? this.state.tvInfo?.['LAN IP'] : null) ?? null;
     }
 
     async screenshot(): Promise<void> {
@@ -150,6 +209,8 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
         try {
             await this.vidaa.connect(this.code);
             this.code = '';
+            this.showCode = false;
+            if (!this.device) this.devkitOnly = true;
         } catch (e) {
             this.connectError = errorMessage(e);
         } finally {
@@ -184,9 +245,9 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
         return !!devtoolsUpstream(app.URL);
     }
 
-    /** Inspect works for FreeTV builds on a host the DevTools proxy knows. */
+    /** The TV's DevTools lists DevKit installs; store apps give it nothing. */
     canInspect(app: VidaaRow): boolean {
-        return !app.tv && !!this.inspectTarget(app);
+        return isDevInstall(app) && !!this.screenHost;
     }
 
     /** The FreeTV URL to serve through the proxy for this row. */
@@ -277,12 +338,18 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
         if (this.busy) return;
         this.busy = app.Id;
         try {
-            await (app.tv ? this.vidaa.mqttLaunch(app.tv) : this.vidaa.launch(app));
+            await this.start(app);
         } catch (e) {
             this.fail('Failed to launch app', errorMessage(e), e);
         } finally {
             this.busy = null;
         }
+    }
+
+    /** Over MQTT for a row only the TV's list has, else through DevKit. */
+    private start(app: VidaaRow): Promise<void> {
+        if (!app.tv) return this.vidaa.launch(app);
+        return this.vidaa.mqttLaunch(this.saved.mqttSettings(this.device!)!, app.tv);
     }
 
     async close(app: VidaaApp): Promise<void> {
@@ -298,15 +365,52 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Opens Chrome DevTools on the app for this session only. Nothing is installed: the build is
+     * Opens the TV's own DevTools (port 9226) on the app, starting it first when it is not on screen.
+     * While the port is closed, a FreeTV build can still be inspected through this computer.
+     */
+    async inspect(app: VidaaRow): Promise<void> {
+        const host = this.screenHost;
+        if (!host || this.busy) return;
+        this.busy = 'inspect:' + app.Id;
+        try {
+            let pages: {id: string; url: string}[];
+            try {
+                pages = await this.vidaa.tvPages(host);
+            } catch (e) {
+                if (this.devkit && this.inspectTarget(app)) return await this.inspectThroughMac(app);
+                throw e;
+            }
+            const url = pageUrl(app.URL);
+            const find = () => pages.find(p => pageUrl(p.url) === url);
+            if (!find()) {
+                await this.start(app);
+                for (let i = 0; i < 10 && !find(); i++) {
+                    await new Promise(r => setTimeout(r, 1000));
+                    pages = await this.vidaa.tvPages(host).catch(() => []);
+                }
+            }
+            // The app may have moved itself to another path; the TV runs one app at a time.
+            const page = find() ?? pages[0];
+            if (!page) {
+                this.fail('DevTools has no page', `"${app.AppName}" did not show up on the TV's DevTools. Open it on the TV and try again.`);
+                return;
+            }
+            await openUrl(`http://${host}:9226/devtools/inspector.html?ws=${host}:9226/devtools/page/${page.id}`);
+        } catch (e) {
+            this.fail('Inspect failed', errorMessage(e), e);
+        } finally {
+            this.busy = null;
+        }
+    }
+
+    /**
+     * The way round a closed port: Chrome DevTools on the app for this session only. Nothing is installed: the build is
      * launched once through this computer's proxy (DevKit launches any URL), so the app on the TV
      * stays the direct install and keeps working without the Mac. Opening it from the TV again
      * runs it directly. Needs the TV and this computer on the same network.
      */
-    async inspect(app: VidaaApp): Promise<void> {
-        const up = this.inspectTarget(app);
-        if (!up || this.busy) return;
-        this.busy = 'inspect:' + app.Id;
+    private async inspectThroughMac(app: VidaaApp): Promise<void> {
+        const up = this.inspectTarget(app)!;
         try {
             const proxy = await this.vidaa.devtoolsStart(up.origin);
             const pathOnly = up.path.split('?')[0];
@@ -332,8 +436,6 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
             await openUrl(`http://localhost:${proxy.port}/__devtools/front_end/chii_app.html?ws=${encodeURIComponent(ws)}&rtc=false`);
         } catch (e) {
             this.fail('Inspect failed', errorMessage(e), e);
-        } finally {
-            this.busy = null;
         }
     }
 
@@ -359,8 +461,8 @@ export class VidaaAppsComponent implements OnInit, OnDestroy {
     }
 
     private async removeStoreApp(app: VidaaRow): Promise<void> {
-        const settings = mqttSettings();
-        if (!settings) throw new Error('Pair the TV on the Info tab first.');
+        const settings = this.device && this.saved.mqttSettings(this.device);
+        if (!settings) throw new Error('Pick a saved TV first.');
         // The TV reports "failed" for store apps either way, so only its app list decides.
         let answer: unknown;
         await this.vidaa.uninstall(app).catch(e => answer = e);

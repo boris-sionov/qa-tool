@@ -2390,6 +2390,7 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             super::apk_library::tailscale_state,
             super::net_scan::lan_scan,
             super::net_scan::port_probe,
+            super::net_scan::lan_mac,
             super::net_scan::local_ip,
             #[cfg(not(feature = "lite"))]
             super::confluence::confluence_token_saved,
