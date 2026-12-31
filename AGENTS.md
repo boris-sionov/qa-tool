@@ -14,6 +14,9 @@ already in debug mode`. Shorten it if it is long, but keep it recognisable.
 - The PR number is known only after `gh pr create`, so until then use a working title ending in
   `(PR pending)`, and **rename the chat right after the PR is opened**, without being asked.
 - A chat that starts on an existing PR (a fix to it, a review) gets that PR's name at the start.
+- Work pushed straight to `main` still counts: **rename the chat as part of that push**, without
+  being asked, and say the new name in the reply. With no PR of its own it gets no number: never
+  borrow one from a related PR, or two chats end up with the same number.
 - A chat with no PR (a question, an investigation) keeps a plain descriptive title.
 - If a chat ends up covering a different PR, rename it to match; do not leave a stale number.
 - The PR title and the chat name are always in English, even when the conversation itself is in Hebrew.
