@@ -2,26 +2,45 @@
   <div class="manager-toolbar bg-panel border-bottom">
     <div class="vidaa-device">
       <span class="vidaa-dot">V</span>
-      <span class="device-name">{{ state.connected ? tvLabel : 'Not connected' }}</span>
+      <span class="device-name">{{ state.connected ? tvLabel : (localHost ?? 'Not connected') }}</span>
+      @if (localHost) {
+        <span class="status-pill online"><i class="bi bi-circle-fill"></i>Local connection</span>
+      }
       @if (state.connected) {
         <span class="status-pill online"><i class="bi bi-circle-fill"></i>DevKit connected</span>
       }
     </div>
-    @if (state.connected) {
+    @if (state.connected || screenHost) {
       <div class="install-btn-container toolbar-actions">
+        @if (screenHost) {
+          <button class="btn btn-secondary text-nowrap me-2" style="height:42px;" (click)="screenshot()" [disabled]="!!busy"
+                  title="Saves a picture of the DevKit-installed app on screen to Downloads. Video areas come out black.">
+            @if (busy === 'screenshot') {
+              <app-spinner size="sm" tone="inherit"></app-spinner>
+            } @else {
+              <i class="bi bi-camera"></i>
+            }
+            Screenshot
+          </button>
+        }
+        @if (state.connected) {
         <button class="btn btn-secondary text-nowrap me-2" style="height:42px;" (click)="disconnect()"
                 title="Disconnect from the TV's DevKit">
           <i class="bi bi-plug"></i>Disconnect
         </button>
         <app-install-menu [sources]="installSources" [disabled]="!!busy" [busy]="busy === 'install'" (choose)="showInstall = !showInstall"></app-install-menu>
+        }
       </div>
     }
   </div>
 
   <div class="p-4 flex-fill overflow-auto">
-    @if (connecting || (state.connected && !state.appsLoaded)) {
+    @if (connecting || (state.connected && !state.appsLoaded) || (!state.connected && tvAppsLoading)) {
       <app-loading-card></app-loading-card>
-    } @else if (!state.connected) {
+    } @else if (!state.connected && !tvApps.length) {
+      @if (tvAppsError) {
+        <div class="notice warn" role="status"><i class="bi bi-exclamation-triangle"></i>{{ tvAppsError }}</div>
+      }
       <section class="action-panel connect-panel">
         <div class="connect-head">
           <div class="panel-icon"><i class="bi bi-tv"></i></div>
@@ -36,25 +55,16 @@
           <div class="notice warn"><i class="bi bi-exclamation-triangle"></i>{{ state.lostReason }} Get a new code from the TV to reconnect.</div>
         }
 
-        <form class="uninstall-row" (ngSubmit)="connect()">
-          <input class="modern-input code-input" name="code" placeholder="Code from the TV" autocomplete="off"
-                 spellcheck="false" maxlength="6" [ngModel]="code" (ngModelChange)="onCodeInput($event)"
-                 [disabled]="connecting" autofocus>
-          <button class="action-button primary" type="submit" [disabled]="code.length !== 6 || connecting">
-            @if (connecting) {
-              <app-spinner size="sm" tone="inherit"></app-spinner><span>Connecting…</span>
-            } @else {
-              <i class="bi bi-link-45deg"></i><span>Connect</span>
-            }
-          </button>
-        </form>
-
-        @if (connectError) {
-          <div class="notice error"><i class="bi bi-x-circle"></i>{{ connectError }}</div>
-        }
+        <ng-container *ngTemplateOutlet="codeForm"></ng-container>
       </section>
     } @else {
       <section class="tizen-shell">
+        @if (!state.connected) {
+          <div class="installed-apps-panel">
+            <p class="devkit-hint">For Kill, Remove, Install and Inspect, type the code from <strong>DevKit → Connect to PC</strong> on the TV.</p>
+            <ng-container *ngTemplateOutlet="codeForm"></ng-container>
+          </div>
+        }
         @if (showInstall) {
           <div class="installed-apps-panel">
             <div class="installed-apps-header">
@@ -92,7 +102,17 @@
         }
 
         <app-list-header kicker="Hisense VIDAA" [shown]="shownApps.length" [total]="apps.length"
-                         [(search)]="search" (refresh)="reload()"></app-list-header>
+                         [(search)]="search" (refresh)="reload()">
+          @if (tvApps.length) {
+            <label class="devtools-check">
+              <input type="checkbox" [(ngModel)]="devOnly">
+              <span>Developer installs only</span>
+            </label>
+          }
+        </app-list-header>
+        @if (tvAppsError) {
+          <div class="notice warn" role="status"><i class="bi bi-exclamation-triangle"></i>{{ tvAppsError }}</div>
+        }
 
         @if (apps.length === 0) {
           <div class="tizen-empty-state">
@@ -148,6 +168,7 @@
                     }
                     <span>Launch</span>
                   </button>
+                  @if (state.connected) {
                   <button class="app-action warning" type="button" aria-label="Kill" (click)="close(app)" [disabled]="!!busy"
                           title="Closes the app on screen and returns the TV to its home screen">
                     @if (busy === 'close:' + app.Id) {
@@ -157,10 +178,13 @@
                     }
                     <span>Kill</span>
                   </button>
-                  <button class="app-action danger" type="button" aria-label="Remove" (click)="remove(app)" [disabled]="!!busy">
-                    <i class="bi bi-trash"></i>
-                    <span>Remove</span>
-                  </button>
+                  }
+                  @if (state.connected && (!app.tv || app.tv.isunInstalled)) {
+                    <button class="app-action danger" type="button" aria-label="Remove" (click)="remove(app)" [disabled]="!!busy">
+                      <i class="bi bi-trash"></i>
+                      <span>Remove</span>
+                    </button>
+                  }
                 </div>
               </article>
             }
@@ -170,3 +194,22 @@
     }
   </div>
 </div>
+
+<ng-template #codeForm>
+        <form class="uninstall-row" (ngSubmit)="connect()">
+          <input class="modern-input code-input" name="code" placeholder="Code from the TV" autocomplete="off"
+                 spellcheck="false" maxlength="6" [ngModel]="code" (ngModelChange)="onCodeInput($event)"
+                 [disabled]="connecting" autofocus>
+          <button class="action-button primary" type="submit" [disabled]="code.length !== 6 || connecting">
+            @if (connecting) {
+              <app-spinner size="sm" tone="inherit"></app-spinner><span>Connecting…</span>
+            } @else {
+              <i class="bi bi-link-45deg"></i><span>Connect</span>
+            }
+          </button>
+        </form>
+
+        @if (connectError) {
+          <div class="notice error"><i class="bi bi-x-circle"></i>{{ connectError }}</div>
+        }
+</ng-template>

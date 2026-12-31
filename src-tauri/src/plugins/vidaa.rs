@@ -97,7 +97,7 @@ fn valid_app_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c.is_whitespace())
 }
 
-fn number(value: &Value, key: &str) -> Option<u64> {
+pub(super) fn number(value: &Value, key: &str) -> Option<u64> {
     match value.get(key)? {
         Value::Number(n) => n.as_u64(),
         Value::String(s) => s.parse().ok(),
@@ -471,9 +471,16 @@ pub fn plugin<R: Runtime>(name: &'static str) -> TauriPlugin<R> {
             vidaa_uninstall,
             super::vidaa_devtools::vidaa_devtools_start,
             super::vidaa_devtools::vidaa_devtools_targets,
+            super::vidaa_mqtt::vidaa_mqtt_check,
+            super::vidaa_mqtt::vidaa_mqtt_pair_start,
+            super::vidaa_mqtt::vidaa_mqtt_pair_pin,
+            super::vidaa_mqtt::vidaa_mqtt_apps,
+            super::vidaa_mqtt::vidaa_mqtt_launch,
+            super::vidaa_screenshot::vidaa_screenshot,
         ])
         .setup(|app, _api| {
             app.manage(VidaaState::default());
+            app.manage(super::vidaa_mqtt::VidaaMqttState::default());
             app.manage(super::vidaa_devtools::VidaaDevtoolsState::default());
             Ok(())
         })

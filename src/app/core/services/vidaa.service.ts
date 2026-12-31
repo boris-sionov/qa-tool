@@ -2,6 +2,7 @@ import {Injectable, NgZone} from '@angular/core';
 import {Channel, invoke} from '@tauri-apps/api/core';
 import {info as logInfo, warn as logWarn} from '@tauri-apps/plugin-log';
 import {BehaviorSubject} from 'rxjs';
+import {downloadDir, join} from '@tauri-apps/api/path';
 
 /** One app as DevKit lists it. Sideloaded ids are `debug-<AppName>`. */
 export interface VidaaApp {
@@ -11,6 +12,40 @@ export interface VidaaApp {
     IconURL?: string;
     StoreType?: string;
     InstallTime?: string;
+}
+
+/** Where the TV is, and the client certificate its MQTT broker asks for. */
+export interface VidaaMqttTarget {
+    host: string;
+    certPath: string;
+    keyPath: string;
+}
+
+/** One app as the TV's own MQTT list gives it. */
+export interface VidaaTvApp {
+    appId: string;
+    name: string;
+    url: string;
+    storeType?: number;
+    /** The TV allows removing it. */
+    isunInstalled?: boolean;
+    /** `data:image/png;base64,iconDownload<https url>` */
+    httpIcon?: string;
+}
+
+/** Only the paths are kept; the certificate and key stay where QA put them. */
+export const MQTT_KEYS = {
+    host: 'smart-tv-qa-vidaa-mqtt-host',
+    mac: 'smart-tv-qa-vidaa-mqtt-mac',
+    cert: 'smart-tv-qa-vidaa-mqtt-cert',
+    key: 'smart-tv-qa-vidaa-mqtt-key',
+};
+
+/** What the MQTT card saved, or `null` while something is missing. */
+export function mqttSettings(): {target: VidaaMqttTarget; mac: string} | null {
+    const [host, mac, certPath, keyPath] = [MQTT_KEYS.host, MQTT_KEYS.mac, MQTT_KEYS.cert, MQTT_KEYS.key]
+        .map(key => localStorage.getItem(key) ?? '');
+    return host && mac && certPath && keyPath ? {target: {host, certPath, keyPath}, mac} : null;
 }
 
 /** TV_INFO as DevKit pushes it: "VIDAA Version", "Model", "LAN IP", "Support Background Running", … */
@@ -105,6 +140,43 @@ export class VidaaService {
             }, APPS_WAIT_MS);
         }
         vidaaLog(`connected to ${snap.tvInfo?.['Model'] ?? 'TV'}`);
+    }
+
+    /** Connects to the TV's MQTT broker and disconnects; throws with the reason when it cannot. */
+    async mqttCheck(target: VidaaMqttTarget): Promise<void> {
+        vidaaLog(`MQTT check ${target.host}`);
+        await invoke('plugin:vidaa|vidaa_mqtt_check', {target});
+    }
+
+    /** Makes the TV show its 4-digit PIN. */
+    async mqttPairStart(target: VidaaMqttTarget, mac: string): Promise<void> {
+        vidaaLog(`MQTT pairing ${target.host}`);
+        await invoke('plugin:vidaa|vidaa_mqtt_pair_start', {target, mac});
+    }
+
+    async mqttPairPin(pin: string): Promise<void> {
+        await invoke('plugin:vidaa|vidaa_mqtt_pair_pin', {pin});
+    }
+
+    /** Every app on the TV; needs an earlier pairing. */
+    async mqttApps(target: VidaaMqttTarget, mac: string): Promise<VidaaTvApp[]> {
+        return invoke<VidaaTvApp[]>('plugin:vidaa|vidaa_mqtt_apps', {target, mac});
+    }
+
+    async mqttLaunch({appId, name, url}: VidaaTvApp): Promise<void> {
+        const settings = mqttSettings();
+        if (!settings) throw new Error('Pair the TV on the Info tab first.');
+        vidaaLog(`MQTT launch ${appId}`);
+        await invoke('plugin:vidaa|vidaa_mqtt_launch', {...settings, tvApp: {appId, name, url}});
+    }
+
+    /** Saves a JPEG of the app on screen to Downloads and resolves with its path. */
+    async screenshot(host: string): Promise<string> {
+        const stamp = new Date().toLocaleString('sv').replace(' ', '_').replace(/:/g, '-');
+        const path = await join(await downloadDir(), `vidaa_screenshot_${stamp}.jpg`);
+        vidaaLog(`screenshot ${host}`);
+        await invoke('plugin:vidaa|vidaa_screenshot', {host, path});
+        return path;
     }
 
     async disconnect(): Promise<void> {

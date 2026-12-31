@@ -58,6 +58,10 @@ http-body-util = "0.1"
 bytes = "1"
 native-tls = "0.2"
 futures-util = "0.3"
+# VIDAA's local MQTT link. rustls, not native-tls: the TV speaks TLS 1.3, which Secure Transport lacks.
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+md-5 = "0.10"
 
 [dependencies.tauri]
 version = "2.10.2"

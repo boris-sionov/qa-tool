@@ -10,4 +10,10 @@ permissions = [
   "allow-vidaa-uninstall",
   "allow-vidaa-devtools-start",
   "allow-vidaa-devtools-targets",
+  "allow-vidaa-mqtt-check",
+  "allow-vidaa-mqtt-pair-start",
+  "allow-vidaa-mqtt-pair-pin",
+  "allow-vidaa-mqtt-apps",
+  "allow-vidaa-mqtt-launch",
+  "allow-vidaa-screenshot",
 ]

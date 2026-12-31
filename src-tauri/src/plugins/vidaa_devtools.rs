@@ -67,6 +67,19 @@ fn port_for(origin: &str) -> u16 {
     8770 + (origin.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 30) as u16
 }
 
+/// Listens on `preferred`, or on any free port when something holds it (usually a second QA Tool).
+async fn listen(preferred: u16) -> std::io::Result<(TcpListener, u16)> {
+    let listener = match TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], preferred))).await {
+        Ok(listener) => listener,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0))).await?
+        }
+        Err(e) => return Err(e),
+    };
+    let port = listener.local_addr()?.port();
+    Ok((listener, port))
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevtoolsProxy {
@@ -522,12 +535,9 @@ pub async fn vidaa_devtools_start<R: Runtime>(
         .path()
         .resolve("vidaa-devtools", BaseDirectory::Resource)
         .map_err(|e| Error::new(format!("DevTools files are missing from the app: {e}")))?;
-    let port = port_for(&origin);
-    let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await.map_err(|e| {
-        Error::new(format!(
-            "Port {port} is in use, so DevTools cannot start. Close whatever holds it (an older log proxy?) and try again. ({e})"
-        ))
-    })?;
+    let (listener, port) = listen(port_for(&origin))
+        .await
+        .map_err(|e| Error::new(format!("DevTools cannot start: no port to listen on. ({e})")))?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -579,6 +589,13 @@ mod tests {
         let other = port_for("https://example.com");
         assert!((8770..8800).contains(&other));
         assert_eq!(other, port_for("https://example.com"));
+    }
+
+    #[tokio::test]
+    async fn a_busy_port_falls_back_to_a_free_one() {
+        let (_first, taken) = listen(0).await.unwrap();
+        let (_second, port) = listen(taken).await.unwrap();
+        assert_ne!(port, taken);
     }
 
     #[test]

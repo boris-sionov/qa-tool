@@ -19,3 +19,5 @@ pub mod tizen_install;
 pub mod tizen_prereq;
 pub mod vidaa;
 pub mod vidaa_devtools;
+pub mod vidaa_mqtt;
+pub mod vidaa_screenshot;

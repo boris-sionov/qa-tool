@@ -10,7 +10,6 @@ import {VidaaService, VidaaState} from '../../core/services/vidaa.service';
 export class VidaaInfoComponent implements OnInit, OnDestroy {
     state!: VidaaState;
     private sub?: Subscription;
-
     constructor(private vidaa: VidaaService) {}
 
     ngOnInit(): void {

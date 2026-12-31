@@ -8,6 +8,7 @@ import {PlatformRailComponent} from '../shared/components/platform-rail/platform
 import {SharedModule} from '../shared/shared.module';
 import {VidaaAppsComponent} from './apps/vidaa-apps.component';
 import {VidaaInfoComponent} from './info/vidaa-info.component';
+import {VidaaMqttComponent} from './mqtt/vidaa-mqtt.component';
 import {VidaaComponent} from './vidaa.component';
 
 const routes: Routes = [
@@ -23,7 +24,7 @@ const routes: Routes = [
 ];
 
 @NgModule({
-    declarations: [VidaaComponent, VidaaAppsComponent, VidaaInfoComponent],
+    declarations: [VidaaComponent, VidaaAppsComponent, VidaaInfoComponent, VidaaMqttComponent],
     imports: [
         PlatformRailComponent,
         CommonModule,

@@ -1546,7 +1546,8 @@ open questions are in [VIDAA (Hisense) — Implementation Plan](#vidaa-hisense--
     show **Needs Mac**.
   - **Inspect is per session and installs nothing.** It launches the build once through
     `http://<this-mac>:<port>/apps/…` (DevKit launches any URL) and opens DevTools on it. The port
-    is 8765 for `uat-web.freetv.tv` (PreProd, UAT) and 8766 for `web.freetv.tv` (Prod). Opening
+    is 8765 for `uat-web.freetv.tv` (PreProd, UAT) and 8766 for `web.freetv.tv` (Prod), or any free port
+    when that one is held (a second QA Tool). Opening
     the app from the TV again runs it directly. Inspect needs the TV on this Mac's network.
   - That listener is a **reverse proxy**: every request goes to the real host, so page, JS and
     `/api` share one origin, as on `uat-web.freetv.tv`.
@@ -1565,7 +1566,33 @@ open questions are in [VIDAA (Hisense) — Implementation Plan](#vidaa-hisense--
   - Verified on our U9 set on 2026-10-06: live Console (FreeTV logs and uncaught errors with
     stacks), Network (160 requests, including `live.livx` segments) and Elements.
 
-#### Devkit Install — App And Icon URLs
+#### Local MQTT Link (all installed apps)
+
+Plan: `docs/vidaa-all-apps-plan.md`. **Phases 1 to 4 are written** (`plugins/vidaa_mqtt.rs`, on the `vidaa`
+plugin; UI `vidaa/mqtt/`, a card on the VIDAA **Info** tab). `vidaa_mqtt_pair_start` makes the TV show its
+PIN, `vidaa_mqtt_pair_pin` trades it for tokens, `vidaa_mqtt_apps` logs in with the token (renewing it a day
+ahead) and returns `applist`; `vidaa_mqtt_check` only connects. Tokens: app data `vidaa-mqtt/token-<MAC>.json`,
+mode 0600. TLS with the client certificate (PEM, unencrypted key), no server verification; only the paths are
+saved (`localStorage` `smart-tv-qa-vidaa-mqtt-*`); never commit the files.
+The connect check passed on a real TV (43E70QEVS, 2026-12-31). Pairing and the app list
+(48 apps) passed on that TV. **Launch over MQTT is checked only against a fake broker.** The Apps tab
+lists and launches with the pairing alone (no code); Kill, Remove, Install and Inspect
+need DevKit. It merges DevKit's list with `applist` by id (`vidaa/merge-apps.ts`); store rows get
+Launch and Kill, no Inspect, and Remove where
+`isunInstalled` is true: DevKit `UNINSTALL_APP` with the store `appId`, its answer ignored, success only
+when `applist` no longer has it (`listWithout`). Removal from the app worked on that TV (2026-12-31). Tests: `live_mqtt` (`VIDAA_IP`, `VIDAA_CERT_FILE`,
+`VIDAA_KEY_FILE`) and `live_pair` (a broker on `127.0.0.1:36669` that accepts PIN 1234), both `--ignored`.
+
+### TV DevTools On 9226 Is Open (2026-12-31)
+
+This replaces the "closed" findings elsewhere in this file. After **Open DevTools** (DevKit / Developer app →
+Advanced Features) port 9226 answers on our 43E70QEVS (Chrome 111). `/json/list` shows DevKit-installed apps
+(FreeTV PreProd), not store apps (YouTube gave no target). `Page.captureScreenshot` returns a real 1920x1080
+PNG in about 1.2 s; where the page draws nothing (the video plane) it is transparent. **Screenshot** on the VIDAA Apps toolbar (`vidaa_screenshot`,
+`plugins/vidaa_screenshot.rs`) saves a JPEG to Downloads (a PNG is transparent
+at the video; JPEG makes it black); no DevKit code needed.
+
+### Devkit Install — App And Icon URLs
 
 FreeTV on VIDAA is a hosted web app: the devkit installs it from an app URL plus an icon URL, with
 nothing packaged. These are the pairs QA installs with:

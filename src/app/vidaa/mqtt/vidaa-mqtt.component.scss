@@ -1,0 +1,93 @@
+@use '../../../styles/btn' as *;
+
+$text-secondary: #A8B8CC;
+$border-color: rgba(91, 159, 245, 0.2);
+
+.card-panel {
+  padding: 18px;
+  border: 1px solid $border-color;
+  border-radius: 12px;
+  background: rgba(26, 39, 68, 0.6);
+
+  h3 {
+    margin: 0 0 12px;
+    color: #FFFFFF;
+    font-size: 17px;
+    font-weight: 700;
+  }
+}
+
+.hint {
+  margin: 12px 0 0;
+  color: $text-secondary;
+  font-size: 13px;
+
+  &.ok { color: #4ADE80; }
+  &.failed { color: #FF6B6B; }
+}
+
+.mqtt-form {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 14px;
+  color: $text-secondary;
+}
+
+input {
+  padding: 6px 10px;
+  border: 1px solid $border-color;
+  border-radius: 8px;
+  color: #FFFFFF;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.path {
+  color: #FFFFFF;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.main-btn {
+  @include btn-base;
+  @include btn-primary;
+  @include btn-sm;
+}
+
+.other-btn,
+.choose-btn {
+  @include btn-base;
+  @include btn-secondary;
+  @include btn-sm;
+}
+
+.pin {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  color: $text-secondary;
+
+  input {
+    width: 7em;
+    font-size: 22px;
+    letter-spacing: 0.3em;
+    text-align: center;
+  }
+}
+
+.apps {
+  columns: 3;
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: #D7E3F4;
+  font-size: 13px;
+}

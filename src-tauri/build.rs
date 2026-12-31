@@ -47,6 +47,12 @@ fn main() {
                     "vidaa_uninstall",
                     "vidaa_devtools_start",
                     "vidaa_devtools_targets",
+                    "vidaa_mqtt_check",
+                    "vidaa_mqtt_pair_start",
+                    "vidaa_mqtt_pair_pin",
+                    "vidaa_mqtt_apps",
+                    "vidaa_mqtt_launch",
+                    "vidaa_screenshot",
                 ]),
             )
             .plugin(

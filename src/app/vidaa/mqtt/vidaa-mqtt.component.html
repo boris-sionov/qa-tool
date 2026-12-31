@@ -1,0 +1,54 @@
+<section class="card-panel">
+  <h3>Local connection (MQTT)</h3>
+  <p class="hint">A direct link to the TV on the same network, needed to list every installed app. Pair once with
+    the PIN the TV shows.</p>
+  <form class="mqtt-form" (ngSubmit)="pair()">
+    <label for="mqtt-host">TV IP address</label>
+    <input id="mqtt-host" name="host" type="text" [(ngModel)]="host" placeholder="192.168.1.20">
+    <span></span>
+    <label for="mqtt-mac">TV MAC address</label>
+    <input id="mqtt-mac" name="mac" type="text" [(ngModel)]="mac" placeholder="AA:BB:CC:DD:EE:FF">
+    <span></span>
+    <span>Client certificate</span>
+    <span class="path">{{ certPath || 'Not chosen' }}</span>
+    <button class="choose-btn" type="button" (click)="pick('cert')" aria-label="Choose client certificate">Choose…</button>
+    <span>Client key</span>
+    <span class="path">{{ keyPath || 'Not chosen' }}</span>
+    <button class="choose-btn" type="button" (click)="pick('key')" aria-label="Choose client key">Choose…</button>
+  </form>
+
+  <div class="actions">
+    <button class="main-btn" type="button" (click)="pair()" [disabled]="!!busy || !ready || !mac">
+      @if (busy === 'pair') { <app-spinner size="sm" tone="inherit"></app-spinner> }
+      Pair with PIN
+    </button>
+    <button class="other-btn" type="button" (click)="load()" [disabled]="!!busy || !ready || !mac">
+      @if (busy === 'apps') { <app-spinner size="sm" tone="inherit"></app-spinner> }
+      Load apps
+    </button>
+    <button class="other-btn" type="button" (click)="test()" [disabled]="!!busy || !ready">
+      @if (busy === 'test') { <app-spinner size="sm" tone="inherit"></app-spinner> }
+      Test connection
+    </button>
+  </div>
+
+  @if (awaitingPin) {
+    <div class="pin">
+      <label for="mqtt-pin">PIN on the TV</label>
+      <input #pinInput id="mqtt-pin" name="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="4"
+             [ngModel]="pin" (ngModelChange)="onPin($event)">
+    </div>
+  }
+  @if (busy === 'pin') { <app-spinner size="sm"></app-spinner> }
+
+  @if (result) {
+    <p class="hint" role="status" [class.ok]="result.ok" [class.failed]="!result.ok">{{ result.text }}</p>
+  }
+  @if (apps?.length) {
+    <ul class="apps">
+      @for (app of apps; track $index) {
+        <li>{{ app.name }}</li>
+      }
+    </ul>
+  }
+</section>
