@@ -1480,8 +1480,12 @@ pub(crate) async fn tizen_install_signed<R: Runtime>(
             .ok()
             .and_then(Result::ok)
     };
+    log::info!(
+        "tizen install: {file_path} on {serial}, TV DUID {}, selected certificate '{cert_profile}'",
+        duid.as_deref().unwrap_or("not read"),
+    );
     let (cert_profile, note) = pick_cert_profile(cert_profile, duid.as_deref(), &profiles)?;
-    log::info!("tizen install: {note}");
+    log::info!("tizen install: signing with '{cert_profile}' ({note})");
     emit!("certificate", &eta(2.0), at(2.0));
 
     // Step 4 — Reach the TV over SDB (retry up to 4 times, 1.5 s apart).

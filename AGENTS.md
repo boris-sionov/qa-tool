@@ -253,6 +253,9 @@ that way is gone. To put one in the file, call the plugin's `info`/`warn` direct
 console call. The plugin's `attachConsole()` is not the way: it pipes the Rust log *into* the
 webview console, the opposite direction.
 
+Level is `info`, size 1 MB (one file, `lib.rs`): with the plugin's defaults window events rotated an
+install out within minutes. A Samsung install logs the package, TV, DUID, certificate and the result.
+
 Start here when the UI reports something the backend log does not explain.
 
 Do **not** confuse this with `src/release.json` (`{version: ""}`), a fork leftover consumed only by
